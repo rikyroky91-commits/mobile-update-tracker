@@ -527,6 +527,13 @@ class TestNovitaECodici(unittest.TestCase):
         self.assertIn("SM-S921B", M._codici_del_risultato("Samsung S921B", "Galaxy S24"))
         self.assertIn("RMX3933", M._codici_del_risultato("realme RMX3933", "C61"))
 
+    def test_la_sigla_di_progetto_vivo_va_in_fondo(self):
+        from web import main as M
+        with patch.object(M, "_codici_del_risultato", return_value=["PD2415", "V2415A"]):
+            esito = M._codici_da_mostrare({"query": "vivo X200", "nome": "vivo X200",
+                                           "trovato": True, "scheda": {}})
+        self.assertEqual(esito["codici_modello"], ["V2415A"])
+
     def test_iphone_tiene_l_identificativo_anche_col_catalogo_pieno(self):
         from core import appledevices
         from web import main as M

@@ -720,9 +720,10 @@ def _codici_da_mostrare(risultato: dict, imei: dict | None = None) -> dict:
     # questa parte del mondo.
     candidati = [c for c in list(dal_nome) + riserva if valido(c)]
     candidati = sorted(candidati, key=lambda c: (
-        not sources.looks_like_model_code(c),
         # «PD2415» è la sigla di progetto di vivo: sul telefono c'è scritto V2415A.
+        # Sta davanti a tutto perché ha la forma di un codice e V2415A no.
         bool(re.match(r"PD\d{4}", c, re.I)),
+        not sources.looks_like_model_code(c),
         not (c.upper().startswith("SM-") and c.upper().split("/")[0].endswith("B"))))
     for codice in candidati:
         aggiungi(codice)
