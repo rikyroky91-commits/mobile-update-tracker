@@ -64,7 +64,13 @@ SPECULATIVE = [
     "reportedly", "could get", "may get", "might get", "coming soon", "here's when",
     "when will", "eligible devices", "release date", "launch date", "roadmap",
     "rumored", "in arrivo", "potrebbe ricevere", "quando arriva",
+    "allegedly", "leaker", "tipster", "will have", "teased", "teases", "teasing",
 ]
+
+# Parole che dicono «qui si parla di un aggiornamento». «version», «release» e
+# «build» no: stanno in qualunque articolo su un telefono («la versione base»).
+_PAROLE_DI_AGGIORNAMENTO = ("update", "updates", "updated", "aggiornamento", "firmware",
+                            "patch", "rollout", "beta", "ota", "changelog")
 
 _WORD_BOUNDARY_CACHE: dict[str, re.Pattern] = {}
 
@@ -184,6 +190,14 @@ def score_relevance(text: str, extraction: Extraction, trust: str = C.TRUST_NOIS
                        "patch, né una frase che descriva un rollout in corso"],
         )
 
+    # ANCHE I FEED CURATI PARLANO D'ALTRO. Con la soglia morbida bastava il nome
+    # di un telefono: il 24/12/2026 «Realme 17 Ultra will have a very special
+    # case» era in Novità come «PATCH / SECURITY». Qui non si chiede la prova di
+    # una distribuzione, solo che l'articolo parli di software.
+    if not (strong or extraction.build or extraction.patch_level or extraction.skin_name
+            or extraction.android_version or _matches(low, list(_PAROLE_DI_AGGIORNAMENTO))):
+        return Relevance(False, score, reasons + ["non parla di un aggiornamento"])
+
     threshold = _threshold_for(trust)
     return Relevance(score >= threshold, score, reasons)
 
@@ -212,7 +226,13 @@ _MAJOR_RE = re.compile(
 )
 
 
-def classify_severity(text: str, extraction: Extraction, size_gb: float = 0.0) -> tuple[str, str, str]:
+# «esce dalla beta» e «dopo la beta» annunciano la stabile, non una beta.
+_FUORI_DALLA_BETA_RE = re.compile(
+    r"\b(?:out of|exits?|leaves?|after|ends?|esce dalla|dopo la)\s+(?:the\s+)?beta\b", re.I)
+
+
+def classify_severity(text: str, extraction: Extraction, size_gb: float = 0.0,
+                      titolo: str = "") -> tuple[str, str, str]:
     """Restituisce (etichetta, colore, motivazione) — il semaforo QA.
 
     Il peso del pacchetto è il segnale più oggettivo per decidere quanto
@@ -225,7 +245,11 @@ def classify_severity(text: str, extraction: Extraction, size_gb: float = 0.0) -
     """
     text = str(text or "")
 
-    if _BETA_RE.search(text) and not _STABLE_RE.search(text):
+    # IL TITOLO VINCE SUL RESTO. «Galaxy S23 FE finally gets One UI 9 beta»
+    # usciva «MAJOR» perché il sommario citava la stabile di un altro telefono.
+    beta_nel_titolo = (_BETA_RE.search(titolo or "") and not _STABLE_RE.search(titolo)
+                       and not _FUORI_DALLA_BETA_RE.search(titolo))
+    if beta_nel_titolo or (_BETA_RE.search(text) and not _STABLE_RE.search(text)):
         return C.SEV_BETA, C.SEVERITY_COLORS[C.SEV_BETA], "canale beta / preview"
 
     # iOS/iPadOS: la struttura del numero di versione dice già di che

@@ -1,7 +1,7 @@
 // Il meteo di Acireale sul sito (10/11/2026): dal codice del tempo di Open-Meteo alla scena, i
 // casi senza rete, la scelta salvata e il tasto. `web/static/meteo.js` gira in un finto browser.
 "use strict";
-const test = require("node:test");
+const test = require("./caso.cjs");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");

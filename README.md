@@ -107,8 +107,7 @@ diventa la scheda di un modello quando le si dà qualcosa da cercare;
 - **Il nome e il codice portano allo stesso posto.**  Verificato con
   `strumenti-analisi-identita.py`, che confronta l'identità di 4300 modelli
   marca per marca e classifica le divergenze per causa: Samsung 100%,
-  Pixel 100%, POCO 92%, Xiaomi 84%. Le marche più basse e il perché stanno
-  in [`passaggio-consegne-v43.md`](docs/consegne/passaggio-consegne-v43.md). «samsung s24» e
+  Pixel 100%, POCO 92%, Xiaomi 84%. «samsung s24» e
   «SM-S921B» danno la stessa versione, la stessa build e la stessa CPU: la
   ricerca prova le forme equivalenti in tutti e due i versi. Quando una
   fonte risponde per una variante precisa, l'app **dice quale**

@@ -823,6 +823,16 @@
     "non disponibili per questo modello": ["not available for this model", "no disponibles para este modelo", "non disponibles pour ce modèle", "für dieses Modell nicht verfügbar"],
     "Copia riepilogo": ["Copy summary", "Copiar resumen", "Copier le résumé", "Zusammenfassung kopieren"],
     "Uscito il": ["Released", "Lanzado el", "Sorti le", "Erschienen am"],
+    // --- Date di supporto nella scheda (24/12/2026)
+    "Fuori supporto": ["Out of support", "Sin soporte", "Plus pris en charge", "Support beendet"],
+    "fuori supporto": ["out of support", "sin soporte", "plus pris en charge", "Support beendet"],
+    "patch di sicurezza finite il": ["security patches ended on", "parches de seguridad terminados el", "correctifs de sécurité terminés le", "Sicherheitspatches endeten am"],
+    "non riceve più patch di sicurezza": ["no longer receives security patches", "ya no recibe parches de seguridad", "ne reçoit plus de correctifs de sécurité", "erhält keine Sicherheitspatches mehr"],
+    "Patch di sicurezza garantite fino al": ["Security patches guaranteed until", "Parches de seguridad garantizados hasta el", "Correctifs de sécurité garantis jusqu'au", "Sicherheitspatches garantiert bis"],
+    "Nuove versioni di Android": ["New Android versions", "Nuevas versiones de Android", "Nouvelles versions d'Android", "Neue Android-Versionen"],
+    "Nuove versioni di Android fino al": ["New Android versions until", "Nuevas versiones de Android hasta el", "Nouvelles versions d'Android jusqu'au", "Neue Android-Versionen bis"],
+    "Nuove versioni di Android finite il": ["New Android versions ended on", "Nuevas versiones de Android terminadas el", "Nouvelles versions d'Android terminées le", "Neue Android-Versionen endeten am"],
+    "Date di supporto": ["Support dates", "Fechas de soporte", "Dates de prise en charge", "Supportzeitraum"],
     "Patch di sicurezza": ["Security patches", "Parches de seguridad", "Correctifs de sécurité", "Sicherheitspatches"],
     "non dichiarato dalle fonti consultate": ["not declared by the sources consulted", "no declarado por las fuentes consultadas", "non déclaré par les sources consultées", "von den geprüften Quellen nicht angegeben"],
     "Aggiungi al parco di test": ["Add to the test fleet", "Añadir al parque de pruebas", "Ajouter au parc de test", "Zu den Testgeräten hinzufügen"],
@@ -962,6 +972,8 @@
     return li === 0 ? n + " " + nome + " ago" : li === 1 ? "hace " + n + " " + nome : li === 2 ? "il y a " + n + " " + nome : "vor " + n + " " + nome;
   }
 
+  function cadenza(valore, li) { return " · " + ["frequency ", "frecuencia ", "fréquence ", "Rhythmus "][li] + valore; }
+
   var REGOLE = [
     [/^(\d+) (secondo|secondi|min|minuto|minuti|ora|ore|giorno|giorni|settimana|settimane|mese|mesi|anno|anni) fa$/, function (m, li) { return fa(m[1], m[2], li); }],
     [/^rilevato (\d+) (\S+) fa$/, function (m, li) {
@@ -972,6 +984,13 @@
     [/^(\d+)\/(\d+) fonti attive$/, function (m, li) { return m[1] + "/" + m[2] + " " + ["sources active", "fuentes activas", "sources actives", "Quellen aktiv"][li]; }],
     [/^Altre varianti \((\d+)\)$/, function (m, li) { return ["Other variants", "Otras variantes", "Autres variantes", "Weitere Varianten"][li] + " (" + m[1] + ")"; }],
     [/^Copiato: (.+)$/, function (m, li) { return ["Copied: ", "Copiado: ", "Copié : ", "Kopiert: "][li] + m[1]; }],
+    // Le date di supporto delle «Altre specifiche», con la cadenza se c'è (che resta com'è: è un dato).
+    [/^garantite fino al (\d{2}\/\d{2}\/\d{4})( · cadenza (.+))?$/, function (m, li) { return ["guaranteed until ", "garantizados hasta el ", "garantis jusqu'au ", "garantiert bis "][li] + m[1] + (m[2] ? cadenza(m[3], li) : ""); }],
+    [/^finite il (\d{2}\/\d{2}\/\d{4}): fuori supporto( · cadenza (.+))?$/, function (m, li) { return ["ended on " + m[1] + ": out of support", "terminados el " + m[1] + ": sin soporte", "terminés le " + m[1] + " : plus pris en charge", "beendet am " + m[1] + ": kein Support"][li] + (m[2] ? cadenza(m[3], li) : ""); }],
+    [/^finite il (\d{2}\/\d{2}\/\d{4})$/, function (m, li) { return ["ended on ", "terminadas el ", "terminées le ", "beendet am "][li] + m[1]; }],
+    [/^fino al (\d{2}\/\d{2}\/\d{4})$/, function (m, li) { return ["until ", "hasta el ", "jusqu'au ", "bis "][li] + m[1]; }],
+    [/^fonte (\S+)$/, function (m, li) { return ["source ", "fuente ", "source ", "Quelle "][li] + m[1]; }],
+    [/^cadenza (.+)$/, function (m, li) { return cadenza(m[1], li).slice(3); }],
     [/^(\d+) in archivio$/, function (m, li) { return m[1] + " " + ["in the archive", "en el archivo", "dans l'archive", "im Archiv"][li]; }],
     [/^Aggiornamenti di (.+)$/, function (m, li) { return ["Updates for ", "Actualizaciones de ", "Mises à jour de ", "Updates für "][li] + m[1]; }],
     [/^e altre (\d+)$/, function (m, li) { return ["and " + m[1] + " more", "y otras " + m[1], "et " + m[1] + " autres", "und " + m[1] + " weitere"][li]; }],

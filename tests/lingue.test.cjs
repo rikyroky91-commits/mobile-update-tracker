@@ -72,3 +72,23 @@ test("ogni voce del dizionario ha quattro traduzioni non vuote", () => {
     }
   }
 });
+
+test("le date di supporto della scheda si traducono", () => {
+  const l = carica();
+  const casi = {
+    "Fuori supporto": "Out of support",
+    ": patch di sicurezza finite il\n      ": ": security patches ended on\n      ",
+    ": non riceve più patch di sicurezza": ": no longer receives security patches",
+    "Patch di sicurezza garantite fino al\n": "Security patches guaranteed until\n",
+    "Nuove versioni di Android fino al\n      ": "New Android versions until\n      ",
+    "Nuove versioni di Android finite il": "New Android versions ended on",
+    " · fonte endoflife.date": " · source endoflife.date",
+    "garantite fino al 31/01/2031": "guaranteed until 31/01/2031",
+    "garantite fino al 31/01/2031 · cadenza 90 giorni": "guaranteed until 31/01/2031 · frequency 90 giorni",
+    "finite il 01/02/2025: fuori supporto": "ended on 01/02/2025: out of support",
+    "fino al 31/01/2031": "until 31/01/2031",
+    "Date di supporto": "Support dates",
+  };
+  for (const [it, en] of Object.entries(casi)) assert.strictEqual(l.traduci(it, "en"), en, it);
+  assert.strictEqual(l.traduci("fino al 31/01/2031", "de"), "bis 31/01/2031");
+});

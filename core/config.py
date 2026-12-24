@@ -535,7 +535,10 @@ MAX_PLAUSIBLE_IOS = env_int("MAX_PLAUSIBLE_IOS", 30)
 #  35 → build stabile dei Pixel (prima c'era solo la beta), data e patch
 #       ufficiali per i Samsung, dispositivi e build beta dei Pixel accoppiati
 #       per codename invece che per posizione.
-DATA_LOGIC_VERSION = env_int("DATA_LOGIC_VERSION", 35)
+#  36 → una build Xiaomi «V816…» non diventa più il codice Samsung SM-V816; le
+#       notizie che non parlano di software restano fuori dalle Novità; una beta
+#       annunciata nel titolo è una beta anche se il testo cita una stabile.
+DATA_LOGIC_VERSION = env_int("DATA_LOGIC_VERSION", 36)
 
 
 # --- Tempo massimo di una ricerca interattiva ---------------------------

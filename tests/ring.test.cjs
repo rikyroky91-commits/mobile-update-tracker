@@ -17,7 +17,7 @@
  */
 "use strict";
 
-const test = require("node:test");
+const test = require("./caso.cjs");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -3384,7 +3384,8 @@ test("la corsa: gemme e livelli a metà lotta, col tempo fermo mentre si sceglie
   let s = amb.stato();
   assert.ok(s.corsa.armi.dardi === 1, "si parte con l'arma della propria famiglia");
   r.corsa.esperienza(70);           // (il primo livello costa 58 dal 18/10/2026 sera: vedi `xpPerLivello`)
-  amb.avanza(2);
+  // (se in quel momento si sta mirando le carte aspettano: è voluto, vedi «Un livello in sospeso»)
+  for (let i = 0; i < 300 && !amb.stato().corsa.carte; i++) amb.avanza(1);
   s = amb.stato();
   assert.ok(s.corsa.carte && s.corsa.carte.length === 3, "un livello: tre carte");
   assert.strictEqual(new Set(s.corsa.carte).size, 3, "tutte diverse");

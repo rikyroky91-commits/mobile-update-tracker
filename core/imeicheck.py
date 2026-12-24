@@ -1568,7 +1568,7 @@ def _ricorda_esito_servizio(esito: str, dettaglio: str,
     import time as _time
     if esito == "errore":
         _pausa_servizio[fornitore] = (_time.monotonic(), dettaglio)
-        if _SEGNO_PAUSA_LUNGA in dettaglio:
+        if _SEGNO_PAUSA_LUNGA in dettaglio or _SEGNO_PIANO_SCADUTO in dettaglio:
             _metti_pausa_lunga(fornitore, dettaglio)
     else:
         _pausa_servizio.pop(fornitore, None)
@@ -1590,6 +1590,12 @@ def _ricorda_esito_servizio(esito: str, dettaglio: str,
 _META_PAUSA_LUNGA = "imei_tac_pausa_antibot"
 PAUSA_ANTIBOT_ORE_PREDEFINITA = 24
 _SEGNO_PAUSA_LUNGA = "controllo antibot"
+# Un piano scaduto si comporta uguale: finché qualcuno non paga, ogni chiamata è
+# persa. Con la pausa lunga si riprova una volta al giorno (e subito, se la
+# chiave cambia), così un rinnovo si vede da solo.
+_SEGNO_PIANO_SCADUTO = "piano o prova gratuita scaduti"
+_RE_PIANO_SCADUTO = re.compile(
+    r"(?:evaluation|trial|subscription|plan)[ _-](?:has[ _-])?(?:expired|ended)", re.I)
 _pausa_lunga: dict | None = None
 
 
@@ -1662,7 +1668,9 @@ def pausa_lunga(fornitore: str) -> str | None:
         _togli_pausa_lunga(fornitore)
         return None
     quando = (voce.get("fino") or "")[:16].replace("T", " ")
-    return (f"in pausa fino al {quando} UTC dopo un controllo antibot: "
+    perche = ("con il piano scaduto" if _SEGNO_PIANO_SCADUTO in (voce.get("motivo") or "")
+              else "dopo un controllo antibot")
+    return (f"in pausa fino al {quando} UTC {perche}: "
             f"{voce.get('motivo') or ''}").strip()
 
 
@@ -2086,6 +2094,10 @@ def _interroga_fornitore(fornitore: dict, tac: str) -> tuple[str, tuple[str, str
                 "la chiave e non e' un guasto passeggero — va segnalato a chi "
                 "gestisce il servizio, oppure si usa un altro fornitore in "
                 "TAC_API_KEY_2")
+        elif stato in (401, 402, 403) and _RE_PIANO_SCADUTO.search(
+                getattr(risposta, "text", "") or ""):
+            dettaglio = (f"HTTP {stato}: {_SEGNO_PIANO_SCADUTO} — la chiave è giusta, "
+                         "va rinnovato il piano dal pannello del fornitore")
         _ricorda_esito_servizio(
             "errore", f"{dettaglio} — {testimone}" if testimone else dettaglio,
             nome)

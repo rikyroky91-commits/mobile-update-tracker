@@ -708,9 +708,11 @@ def _codici_da_mostrare(risultato: dict, imei: dict | None = None) -> dict:
             dal_nome = modelcodes.codes_for_name(risultato["query"])
         # APPLE NON HA CODICI NEL CATALOGO ANDROID: il suo «codice modello»
         # è l'identificativo (iPhone17,1), che l'elenco Apple già conosce.
-        if not dal_nome and nome:
+        # Si aggiunge anche quando il catalogo ha i numeri A: prima spariva
+        # (24/12/2026, «iPhone 18 Pro» online senza «iPhone19,2»).
+        if nome and (numeri_apple or not dal_nome):
             senza_marca = re.sub(r"^\s*apple\s+", "", nome, flags=re.I)
-            dal_nome = appledevices.identifiers_for(senza_marca)
+            dal_nome = list(dal_nome) + list(appledevices.identifiers_for(senza_marca))
     except Exception:  # un catalogo non caricato non deve rompere la pagina
         dal_nome = []
     # Prima le forme che hanno davvero l'aspetto di un codice modello, poi
@@ -719,6 +721,8 @@ def _codici_da_mostrare(risultato: dict, imei: dict | None = None) -> dict:
     candidati = [c for c in list(dal_nome) + riserva if valido(c)]
     candidati = sorted(candidati, key=lambda c: (
         not sources.looks_like_model_code(c),
+        # «PD2415» è la sigla di progetto di vivo: sul telefono c'è scritto V2415A.
+        bool(re.match(r"PD\d{4}", c, re.I)),
         not (c.upper().startswith("SM-") and c.upper().split("/")[0].endswith("B"))))
     for codice in candidati:
         aggiungi(codice)
@@ -2591,6 +2595,15 @@ def health(dettaglio: str = Query(default="")):
         # dice quante sono andate male, questo dice quando.
         risposta["tac_esterno_storico"] = imeicheck.storico_servizio()
         risposta["schede_versus"] = versus.ultima_prova()
+        # QUALE fonte manca, non solo quante: la testata dice «23/24» e il nome
+        # stava soltanto in Diagnostica, dietro il login.
+        try:
+            risposta["fonti_in_errore"] = [
+                {"fonte": s.get("label"), "errore": str(s.get("last_error") or "")[:200],
+                 "ultima_volta_ok": s.get("last_ok_at")}
+                for s in storage.get_source_status() if not s.get("ok")]
+        except Exception:
+            risposta["fonti_in_errore"] = "archivio non leggibile"
         risposta["preriscaldamento"] = {k: v for k, v in STATO_AVVIO.items()
                                         if k.startswith("catalogo")}
         pesi = memoria_dei_cataloghi()
@@ -3795,7 +3808,12 @@ def _codici_del_risultato(query: str, nome: str) -> list[str]:
     if not codici:
         senza_marca = sources._RE_MARCA_DAVANTI.sub("", query or "").strip()
         if senza_marca and senza_marca != query:
-            codici = list(sources._code_candidates(senza_marca))
+            # «vivo X200» senza la marca resta «X200», che ha la forma di un
+            # codice Samsung nudo: la pagina mostrava SM-X200, un Galaxy Tab
+            # (visto sul sito il 24/12/2026). La marca scritta fa da filtro.
+            marca = extract.detect_brand(query)
+            codici = [c for c in sources._code_candidates(senza_marca)
+                      if not marca or sources.brand_from_code(c) in (None, marca)]
     if not codici and nome:
         codici = modelcodes.codes_for_name(nome)
     return codici

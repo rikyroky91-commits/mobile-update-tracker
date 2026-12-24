@@ -35,20 +35,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      # I test del ring sono simulazioni col caso dentro: ogni tanto uno cade
-      # per sfortuna (un colpo che non arriva nei secondi previsti). Una
-      # caduta si riprova una volta e resta segnata come avviso; due di fila
-      # sono un errore vero. I test caduti finiscono nelle annotazioni del
-      # lavoro: si leggono dalla pagina del run senza scaricare il registro.
+      # I test del ring sono simulazioni col caso dentro. Dal 24/12/2026 il caso è
+      # ripetibile (`tests/caso.cjs`): ogni test ha i suoi semi e si riprova da
+      # solo con altri due, quindi qui un rosso è un errore vero e rilanciare il
+      # lavoro non cambia l'esito. I caduti finiscono nelle annotazioni.
       - name: Test Node
         run: |
           set -o pipefail
           node --version
-          prova() { node --test --test-reporter=tap tests/confronto-installato.test.cjs tests/ring.test.cjs tests/lingue.test.cjs tests/natale.test.cjs tests/meteo.test.cjs 2>&1 | tee esito-node.txt; }
-          caduti() { grep -E "^ *(not ok|error:)" esito-node.txt | head -30 | while IFS= read -r riga; do echo "::$1::$riga"; done; }
-          if prova; then exit 0; fi
-          caduti warning || true
-          echo "::warning::test Node caduti al primo giro: si riprova una volta"
-          if prova; then exit 0; fi
-          caduti error || true
+          if node --test --test-reporter=tap tests/confronto-installato.test.cjs tests/ring.test.cjs tests/lingue.test.cjs tests/natale.test.cjs tests/meteo.test.cjs 2>&1 | tee esito-node.txt; then exit 0; fi
+          grep -E "^ *(not ok|error:)" esito-node.txt | head -30 | while IFS= read -r riga; do echo "::error::$riga"; done || true
           exit 1

@@ -483,5 +483,80 @@ class TestRetestDatoNuovo(unittest.TestCase):
         self.assertEqual([c["campo"] for c in esito["cambiamenti"]], ["build"])
 
 
+class TestNovitaECodici(unittest.TestCase):
+    """Errori letti sul sito vero il 24/12/2026."""
+
+    def _item(self, titolo, sommario="", chiave="gsmarena", **campi):
+        fonte = next(s for s in sources.SOURCES if s.key == chiave)
+        return scan.normalize(sources.RawItem(title=titolo, link="https://x.it/a",
+                                              summary=sommario, **campi), fonte)
+
+    def test_una_custodia_non_e_un_aggiornamento(self):
+        for titolo, sommario in (
+                ("Realme 17 Ultra will have a very special case",
+                 "Realme began teasing the 17 Ultra. The phone's design is known."),
+                ("What are the 4 mysterious pins on the Realme 17 Ultra? Two theories", ""),
+                ("Here's what the Redmi Note 18 devices will allegedly be called",
+                 "The base version of the Note 18 will arrive as Poco M9 Pro.")):
+            self.assertFalse(self._item(titolo, sommario)["is_relevant"], titolo)
+
+    def test_gli_aggiornamenti_veri_restano(self):
+        for titolo in ("Samsung Galaxy S23 FE finally gets One UI 9 beta",
+                       "OnePlus Pad Go 2 receives ColorOS 17 update ahead of schedule",
+                       "Samsung updates Galaxy A27 with December 2026 security patch",
+                       "Nothing Phone (3) is getting a new firmware"):
+            self.assertTrue(self._item(titolo)["is_relevant"], titolo)
+
+    def test_la_beta_del_titolo_vince_sul_sommario(self):
+        beta = self._item("Samsung Galaxy S23 FE finally gets One UI 9 beta",
+                          "The stable One UI 9 update reached the S23 series in October.")
+        self.assertEqual(beta["severity"], C.SEV_BETA)
+        for titolo in ("Galaxy S23 exits beta: One UI 9 arrives for everyone",
+                       "Stable One UI 9 replaces the beta on Galaxy S23"):
+            self.assertNotEqual(self._item(titolo, "stable update")["severity"], C.SEV_BETA)
+
+    def test_una_build_xiaomi_non_e_un_codice_samsung(self):
+        self.assertIsNone(scan._codice_dal_build("V816.0.10.0.WGREUXM", C.XIAOMI))
+        self.assertEqual(scan._codice_dal_build("A325FXXSCDYB2", C.SAMSUNG), "SM-A325F")
+        self.assertEqual(scan._codice_dal_build("CPH2653_16.0.9.402", C.OPPO), "CPH2653")
+
+    def test_vivo_x200_non_mostra_un_tablet_samsung(self):
+        from web import main as M
+        self.assertNotIn("SM-X200", M._codici_del_risultato("vivo X200", "vivo X200"))
+        self.assertNotIn("SM-X200PRO", M._codici_del_risultato("vivo X200 Pro", "vivo X200 Pro"))
+        self.assertIn("SM-S921B", M._codici_del_risultato("Samsung S921B", "Galaxy S24"))
+        self.assertIn("RMX3933", M._codici_del_risultato("realme RMX3933", "C61"))
+
+    def test_iphone_tiene_l_identificativo_anche_col_catalogo_pieno(self):
+        from core import appledevices
+        from web import main as M
+        with patch.object(M, "_codici_del_risultato", return_value=["A3293", "A3083"]), \
+             patch.object(appledevices, "identifiers_for", return_value=["iPhone17,1"]):
+            esito = M._codici_da_mostrare({"query": "iPhone 16 Pro", "trovato": True,
+                                           "nome": "Apple iPhone 16 Pro", "scheda": {}})
+        self.assertEqual(esito["codici_modello"], ["A3293"])
+        self.assertIn("iPhone17,1", esito["altri_codici"])
+
+
+class TestPianoScaduto(unittest.TestCase):
+    CORPO = ('{"error":"evaluation_expired","message":"Your 14-day free evaluation has '
+             'ended. Open your dashboard to upgrade to Starter or Pro."}')
+
+    def test_prova_finita_non_e_una_chiave_sbagliata(self):
+        self.assertTrue(imeicheck._RE_PIANO_SCADUTO.search(self.CORPO))
+        self.assertTrue(imeicheck._RE_PIANO_SCADUTO.search("subscription has expired"))
+        self.assertFalse(imeicheck._RE_PIANO_SCADUTO.search('{"error":"invalid_key"}'))
+
+    def test_si_ferma_per_un_giorno(self):
+        with patch.object(imeicheck, "_pausa_lunga", {}), \
+             patch.object(imeicheck, "_pausa_servizio", {}), \
+             patch.object(imeicheck, "_ultimo_esito", None), \
+             patch.object(imeicheck, "_storico", []), \
+             patch.object(imeicheck.storage, "set_meta"):
+            imeicheck._ricorda_esito_servizio(
+                "errore", f"HTTP 403: {imeicheck._SEGNO_PIANO_SCADUTO} — x", "HiCellTek")
+            self.assertIn("piano scaduto", imeicheck.pausa_lunga("HiCellTek") or "")
+
+
 if __name__ == "__main__":
     unittest.main()

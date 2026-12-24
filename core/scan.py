@@ -90,7 +90,7 @@ def _item_id(brand: str, model: str | None, fingerprint: str | None,
     return f"{source_key}|{short_hash(title)}"
 
 
-def _codice_dal_build(build: str | None) -> str | None:
+def _codice_dal_build(build: str | None, brand: str | None = None) -> str | None:
     """Il codice della variante letto dentro il numero di build.
 
     Molti produttori ci scrivono dentro il codice modello e nessun altro
@@ -103,10 +103,16 @@ def _codice_dal_build(build: str | None) -> str | None:
     Si accetta solo un codice riconosciuto dal modulo dei chip, che ha le
     forme note (SM-, CPH, RMX, XT…): dedurre un codice da una stringa
     qualsiasi produrrebbe varianti inventate.
+
+    E solo se il codice è della STESSA MARCA: `V816.0.10.0.WGREUXM` è una
+    HyperOS, ma «V816» ha la forma di un codice Samsung e i Redmi A3
+    uscivano con il codice «SM-V816» (visto sul sito il 24/12/2026).
     """
     if not build:
         return None
     codici = soc.codici_da_testo(build)
+    if brand and brand != C.SAMSUNG:
+        codici = [c for c in codici if not c.startswith("SM-")]
     return codici[0] if codici else None
 
 
@@ -253,7 +259,8 @@ def normalize(raw: sources.RawItem, source: sources.Source) -> dict:
             False, relevance.score,
             relevance.reasons + ["fonte generica (ricerca news) senza un modello riconosciuto"],
         )
-    severity, color, severity_reason = classify.classify_severity(text, data, raw.size_gb)
+    severity, color, severity_reason = classify.classify_severity(
+        text, data, raw.size_gb, titolo=raw.title or "")
 
     # La versione Android DEDOTTA dalla skin, quando la fonte non la dice.
     #
@@ -369,7 +376,7 @@ def normalize(raw: sources.RawItem, source: sources.Source) -> dict:
         # commerciale, che per un Galaxy S24 non può che rispondere «o
         # Exynos o Snapdragon». Il dato c'era (la fonte FOTA interroga
         # proprio un codice), si perdeva a metà strada.
-        "model_code": raw.model_code or _codice_dal_build(data.build),
+        "model_code": raw.model_code or _codice_dal_build(data.build, brand),
         "os_version": os_version,
         "android_version": data.android_version,
         "skin_name": data.skin_name,
