@@ -24,6 +24,11 @@ from . import storage
 
 URL = "https://en-us.support.motorola.com/app/answers/detail/a_id/178271/p/11066"
 TTL_SECONDS = 24 * 3600
+#: Dopo un download fallito si aspetta prima di riprovare. Senza questa pausa
+#: ogni `modelcodes.resolve("XT…")` rifaceva la richiesta — con un timeout di
+#: decine di secondi e tenendo il lucchetto — perche' la copia inclusa non
+#: contava come «gia' caricato». Trovato il 24/12/2026.
+RITENTA_DOPO_SECONDS = 3600
 _BLOB = "motorola_model_catalog_html"
 _META = "motorola_model_catalog_fetched_at"
 _SEED = Path(__file__).resolve().parents[1] / "data" / "motorola_modelli.csv"
@@ -42,6 +47,7 @@ _codes: dict[str, str] | None = None
 _loaded_at: float | None = None
 _status = "non ancora caricato"
 _from_seed = False
+_fallito_a: float | None = None
 
 
 def _clean(value: str) -> str:
@@ -98,8 +104,11 @@ def carica(forza: bool = False, rete: bool = True) -> dict[str, str]:
     Il preload e i refresh espliciti mantengono invece il comportamento di
     rete predefinito.
     """
-    global _codes, _loaded_at, _status, _from_seed
+    global _codes, _loaded_at, _status, _from_seed, _fallito_a
     with _lock:
+        if (rete and not forza and _fallito_a is not None
+                and time.monotonic() - _fallito_a < RITENTA_DOPO_SECONDS):
+            rete = False
         if (_codes is not None and _loaded_at is not None and not forza
                 and time.monotonic() - _loaded_at < TTL_SECONDS
                 # Una risposta dal file incluso e' subito utilizzabile,
@@ -141,7 +150,9 @@ def carica(forza: bool = False, rete: bool = True) -> dict[str, str]:
                 content = _download()
                 storage.set_blob(_BLOB, content)
                 storage.set_meta(_META, datetime.now(timezone.utc).isoformat())
+                _fallito_a = None
             except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                _fallito_a = time.monotonic()
                 content = cached
                 source = "archivio precedente"
                 if content is None:
@@ -214,8 +225,9 @@ def status() -> str:
 
 
 def reset_cache() -> None:
-    global _codes, _loaded_at, _status, _from_seed
+    global _codes, _loaded_at, _status, _from_seed, _fallito_a
     with _lock:
+        _fallito_a = None
         _codes = None
         _loaded_at = None
         _from_seed = False

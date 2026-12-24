@@ -22,11 +22,13 @@ import gzip
 
 import html
 import io
+import json
 import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from typing import Callable
 
 try:
@@ -42,6 +44,8 @@ from . import motorola_catalog
 from . import nothing_archive
 from . import oplus_arb
 from . import oppo_official
+from . import pixel_stabile
+from . import samsung_doc
 from . import storage
 from . import telegram_tracker
 from .util import clean_text, iso
@@ -139,6 +143,7 @@ _FIRMWARE_KIND_BY_SOURCE = {
     "oplus_arb": C.FW_CURRENT,
     "oplus_telegram": C.FW_CURRENT,
     "pixel_ota": C.FW_BETA,
+    "pixel_stabile": C.FW_CURRENT,
     "oppo_aer": C.FW_SUPPORT,
     "aer_catalog": C.FW_SUPPORT,
     "realme_aer": C.FW_FACTORY,
@@ -649,11 +654,29 @@ PIXEL_OTA_URLS = [
     "https://developer.android.com/about/versions/16/download-ota",
     "https://developers.google.com/android/ota",  # tenuta come ultimo tentativo
 ]
+# NIENTE ELENCO DI GENERAZIONI. Qui c'erano scritte a mano la 6, 7, 8, 9 e 10:
+# con l'arrivo dei Pixel 11 e 10a i loro nomi non venivano riconosciuti, le
+# loro build sì, e dispositivi e build — accoppiati per posizione — slittavano
+# tutti di qualche riga. Trovato il 24/12/2026.
 _PIXEL_DEVICE_RE = re.compile(
-    r"\bPixel\s+(?:10(?:\s+Pro(?:\s+(?:XL|Fold))?)?|9(?:a|\s+Pro(?:\s+(?:XL|Fold))?)?|"
-    r"8(?:a|\s+Pro)?|7(?:a|\s+Pro)?|6(?:a|\s+Pro)?|Fold|Tablet)\b"
+    r"\bPixel\s+(?:\d{1,2}(?:a|\s+Pro(?:\s+(?:XL|Fold))?)?|Fold|Tablet)\b"
 )
-_PIXEL_FILENAME_RE = re.compile(r"\b[a-z][a-z0-9]+_beta-ota-([\w.]+?)-[0-9a-f]{6,}\.zip\b")
+_PIXEL_FILENAME_RE = re.compile(
+    r"\b([a-z][a-z0-9]+)_beta-ota-([\w.]+?)-[0-9a-f]{6,}\.zip\b")
+# Il nome del file comincia col codename: quando è noto, il dispositivo si
+# legge da lì e la posizione nella tabella non conta più.
+_PIXEL_CODENAME = {
+    "oriole": "Pixel 6", "raven": "Pixel 6 Pro", "bluejay": "Pixel 6a",
+    "panther": "Pixel 7", "cheetah": "Pixel 7 Pro", "lynx": "Pixel 7a",
+    "tangorpro": "Pixel Tablet", "felix": "Pixel Fold",
+    "shiba": "Pixel 8", "husky": "Pixel 8 Pro", "akita": "Pixel 8a",
+    "tokay": "Pixel 9", "caiman": "Pixel 9 Pro", "komodo": "Pixel 9 Pro XL",
+    "comet": "Pixel 9 Pro Fold", "tegu": "Pixel 9a",
+    "frankel": "Pixel 10", "blazer": "Pixel 10 Pro", "mustang": "Pixel 10 Pro XL",
+    "rango": "Pixel 10 Pro Fold", "stallion": "Pixel 10a",
+    "cubs": "Pixel 11", "grizzly": "Pixel 11 Pro", "kodiak": "Pixel 11 Pro XL",
+    "yogi": "Pixel 11 Pro Fold",
+}
 _PIXEL_RELEASE_DATE_RE = re.compile(
     r"Release date\**\s*[|:]\s*\**\s*([A-Za-z]+ \d{1,2},\s*\d{4})"
 )
@@ -716,7 +739,8 @@ def _fetch_pixel_ota_scarica() -> tuple[list[RawItem], str | None]:
         # match intero: per i nomi dispositivo (nessun gruppo) basta findall.
         device_names = [f"Pixel {m}" if not m.startswith("Pixel") else m
                         for m in re.findall(_PIXEL_DEVICE_RE.pattern, html)]
-        builds = [m.group(1) for m in _PIXEL_FILENAME_RE.finditer(html)]
+        file_ota = [(m.group(1), m.group(2)) for m in _PIXEL_FILENAME_RE.finditer(html)]
+        builds = [build for _codename, build in file_ota]
 
         if not device_names or not builds:
             last_error = f"{url} → pagina raggiungibile ma nessuna riga dispositivo/build trovata"
@@ -727,10 +751,17 @@ def _fetch_pixel_ota_scarica() -> tuple[list[RawItem], str | None]:
         version_match = _PIXEL_VERSION_FROM_URL_RE.search(url)
         android_version = int(version_match.group(1)) if version_match else None
 
-        # Le due liste dovrebbero avere la stessa lunghezza (una riga = un
-        # dispositivo + un file); se non combaciano ci si ferma al più corto
-        # invece di associare righe sbagliate.
-        pairs = list(zip(device_names, builds))
+        # PRIMA IL CODENAME, POI LA POSIZIONE — e la posizione solo se le due
+        # liste hanno la stessa lunghezza. Fermarsi alla più corta, come si
+        # faceva, non evita le righe sbagliate: le produce, perché basta un
+        # nome in più o in meno in cima per spostare tutte quelle sotto.
+        allineate = len(device_names) == len(file_ota)
+        pairs = []
+        for posto, (codename, build) in enumerate(file_ota):
+            nome = _PIXEL_CODENAME.get(codename) or (
+                device_names[posto] if allineate else None)
+            if nome:
+                pairs.append((nome, build))
         if not pairs:
             last_error = f"{url} → dispositivi e build non allineati"
             continue
@@ -779,6 +810,67 @@ def _fetch_pixel_ota_scarica() -> tuple[list[RawItem], str | None]:
             return items, None
         last_error = f"{url} → nessun dispositivo estratto dopo la deduplica"
     return [], last_error
+
+
+# ----------------------------------------------------------------------
+# 2b. Google Pixel — build STABILE (archivio build.prop, community)
+# ----------------------------------------------------------------------
+_pixel_stabile_cache = _CacheDiFonte(_PIXEL_TTL_SECONDI)
+
+
+def reset_pixel_stabile_cache() -> None:
+    _pixel_stabile_cache.azzera()
+
+
+def fetch_pixel_stabile(forza: bool = False) -> tuple[list[RawItem], str | None]:
+    return _pixel_stabile_cache.ottieni(_fetch_pixel_stabile_scarica, forza)
+
+
+def _fetch_pixel_stabile_scarica() -> tuple[list[RawItem], str | None]:
+    """La build stabile di ogni Pixel. Vedi `core/pixel_stabile.py`."""
+    migliore, errore = None, "nessuna copia dell'archivio raggiungibile"
+    for url in pixel_stabile.INDICI_URL:
+        try:
+            risposta = http_get(url, timeout=C.HTTP_TIMEOUT)
+            if risposta.status_code != 200:
+                errore = f"{url} → HTTP {risposta.status_code}"
+                continue
+            indice = risposta.json()
+        except Exception as exc:
+            errore = f"{url} → {exc}"
+            continue
+        quando = pixel_stabile.generato_il(indice)
+        if quando is None or not pixel_stabile.leggi_indice(indice):
+            errore = f"{url} → indice senza build stabili o senza data"
+            continue
+        if migliore is None or quando > migliore[0]:
+            migliore = (quando, indice)
+        if pixel_stabile.e_fresco(indice):
+            break
+    if migliore is None:
+        return [], errore
+    quando, indice = migliore
+    if not pixel_stabile.e_fresco(indice):
+        # Un archivio fermo da mesi direbbe «ultimo firmware» di una build
+        # superata: meglio nessuna risposta che quella.
+        return [], (f"archivio fermo al {quando.date().isoformat()}: "
+                    "le build non sono più quelle correnti")
+    items = []
+    for voce in pixel_stabile.leggi_indice(indice):
+        items.append(RawItem(
+            title=f"{voce.nome} — build stabile {voce.build}",
+            link=pixel_stabile.HOMEPAGE,
+            brand=C.PIXEL,
+            device=voce.nome,
+            build=voce.build,
+            android_version=voce.android,
+            size_info="Canale stabile, dalle immagini OTA di Google",
+            summary=(f"Patch di sicurezza {voce.patch} · " if voce.patch else "")
+            + f"archivio letto il {quando.date().strftime('%d/%m/%Y')}",
+            trust=C.TRUST_CURATED,
+            firmware_kind=C.FW_CURRENT,
+        ))
+    return items, None
 
 
 # ======================================================================
@@ -1574,9 +1666,26 @@ def _lookup_pixel(model_name: str) -> list[RawItem]:
     la sola conferma che il dispositivo esiste — su una delle marche con la
     fonte ufficiale migliore del progetto.
     """
-    tutti, errore = fetch_pixel_ota()
+    return _pixel_per_nome(model_name, *fetch_pixel_ota())
+
+
+def _lookup_pixel_stabile(model_name: str) -> list[RawItem]:
+    """La build stabile di un Pixel, che `_lookup_pixel` (beta) non ha."""
+    return _pixel_per_nome(model_name, *fetch_pixel_stabile())
+
+
+def _pixel_per_nome(model_name: str, tutti: list[RawItem],
+                    errore: str | None) -> list[RawItem]:
     if errore or not tutti:
         return []
+    # UN CODICE GOOGLE («GBC0H», «Google G2YBB») non è un nome, e nelle fonti
+    # Pixel ci sono solo nomi: senza tradurlo, un IMEI riconosciuto fino al
+    # codice esatto restava senza firmware.
+    parole = (model_name or "").split()
+    if parole and re.fullmatch(r"G(?=[A-Z0-9]*\d)[A-Z0-9]{4}", parole[-1].upper()):
+        tradotti = [n for n in modelcodes.resolve(parole[-1]) if "pixel" in n.lower()]
+        if tradotti:
+            model_name = tradotti[0]
     bersaglio = modelcodes._normalize_name(model_name)
     if not bersaglio:
         return []
@@ -3327,7 +3436,8 @@ _SAMSUNG_VERSION_XML_RE = re.compile(
 # `A325FXXSCDYB2` → `YB2` = anno Y (2025), mese B (febbraio), revisione 2.
 # Serve a confrontare due build fra loro, che è l'unico modo di sapere
 # quale regione ha il firmware più recente.
-_ANNI_PDA = "RSTUVWXYZ"          # R=2018 … Z=2026
+# La tabella delle lettere sta in `extract.anno_da_lettera_samsung`, una sola
+# per tutto il progetto: qui ce n'era una copia che finiva alla Z del 2026.
 _MESI_PDA = "ABCDEFGHIJKL"       # A=gennaio … L=dicembre
 
 
@@ -3336,10 +3446,10 @@ def _eta_build_samsung(pda: str) -> tuple[int, int, str]:
     coda = (pda or "").strip().upper()[-3:]
     if len(coda) < 3:
         return (0, 0, "")
-    anno, mese, revisione = coda[0], coda[1], coda[2]
-    if anno not in _ANNI_PDA or mese not in _MESI_PDA:
+    anno, mese, revisione = extract.anno_da_lettera_samsung(coda[0]), coda[1], coda[2]
+    if not anno or mese not in _MESI_PDA:
         return (0, 0, "")
-    return (_ANNI_PDA.index(anno), _MESI_PDA.index(mese), revisione)
+    return (anno, _MESI_PDA.index(mese), revisione)
 
 
 # Regioni interrogate SEMPRE, e confrontate fra loro. Non è la lista intera:
@@ -3400,6 +3510,106 @@ def _samsung_fus_latest(model: str) -> tuple[str | None, str | None, str | None]
     return None, None, None
 
 
+# ----------------------------------------------------------------------
+# Samsung — data, patch e novità della build (doc.samsungmobile.com)
+# ----------------------------------------------------------------------
+# Il FOTA non pubblica date (vedi `extract.mese_da_build_samsung`): la pagina
+# diceva «data di rilascio non verificata» per ogni Samsung. La data ufficiale
+# sta nel registro che apre il telefono: vedi `core/samsung_doc.py`.
+#
+# IN ARCHIVIO, NON IN MEMORIA: la scansione gira in un processo figlio e la
+# sua memoria sparisce con lui. Una build datata non cambia più, quindi la
+# risposta trovata si tiene; un «non c'è» si riprova dopo qualche ora, perché
+# il registro esce anche giorni dopo il FOTA.
+_META_SAMSUNG_DOC = "samsung_doc_v1"
+_SAMSUNG_DOC_MAX = 400
+_SAMSUNG_DOC_RIPROVA_ORE = 6
+_samsung_doc_lock = threading.Lock()
+
+
+def _samsung_doc_archivio() -> dict:
+    try:
+        letto = json.loads(storage.get_meta(_META_SAMSUNG_DOC) or "{}")
+    except Exception:
+        return {}
+    return letto if isinstance(letto, dict) else {}
+
+
+def _samsung_doc_scarica(codice: str, regione: str) -> tuple[list, str] | None:
+    """(rilasci, indirizzo) dal registro di una regione, o None."""
+    indice_url = samsung_doc.url_indice(codice, regione)
+    try:
+        indice = http_get(indice_url, timeout=C.SEARCH_HTTP_TIMEOUT)
+        if indice.status_code != 200:
+            return None
+        elenco_url = samsung_doc.url_elenco(indice.text, indice_url)
+        if not elenco_url:
+            return None
+        elenco = http_get(elenco_url, timeout=C.SEARCH_HTTP_TIMEOUT)
+        if elenco.status_code != 200:
+            return None
+        # Dichiarato in UTF-8 nella pagina ma non sempre nell'intestazione:
+        # senza, «Stabilità» diventa «StabilitÃ ».
+        elenco.encoding = "utf-8"
+        return samsung_doc.leggi_elenco(elenco.text, codice), elenco_url
+    except Exception:
+        return None
+
+
+def _samsung_documento(codice: str, build: str, regione: str | None) -> dict | None:
+    """{pubblicato, patch, novita, regione, link} di QUESTA build, o None."""
+    chiave = f"{codice}|{build}"
+    voce = _samsung_doc_archivio().get(chiave)
+    if isinstance(voce, dict):
+        if voce.get("pubblicato"):
+            return voce
+        try:
+            eta = datetime.now(timezone.utc) - datetime.fromisoformat(voce["chiesto"])
+            if eta.total_seconds() < _SAMSUNG_DOC_RIPROVA_ORE * 3600:
+                return None
+        except (KeyError, TypeError, ValueError):
+            pass
+    trovata: dict = {}
+    # La regione che ha dato la build, poi quella europea generica: al
+    # massimo quattro richieste, e di solito due.
+    for csc in dict.fromkeys(c for c in (regione, "EUX") if c):
+        scaricato = _samsung_doc_scarica(codice, csc)
+        rilascio = samsung_doc.cerca_build(scaricato[0], build) if scaricato else None
+        if rilascio and rilascio.pubblicato:
+            trovata = {"pubblicato": rilascio.pubblicato, "patch": rilascio.patch,
+                       "novita": rilascio.novita, "regione": csc,
+                       "link": scaricato[1]}
+            break
+    trovata["chiesto"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _samsung_doc_lock:
+        voci = _samsung_doc_archivio()
+        voci[chiave] = trovata
+        if len(voci) > _SAMSUNG_DOC_MAX:
+            recenti = sorted(voci.items(), key=lambda v: (v[1] or {}).get("chiesto") or "")
+            voci = dict(recenti[-_SAMSUNG_DOC_MAX:])
+        try:
+            storage.set_meta(_META_SAMSUNG_DOC, json.dumps(voci, ensure_ascii=False))
+        except Exception:  # un archivio non scrivibile non ferma una ricerca
+            pass
+    return trovata if trovata.get("pubblicato") else None
+
+
+def _data_samsung(item: RawItem, codice: str, build: str, regione: str | None) -> RawItem:
+    """Aggiunge data, patch e novità ufficiali, se il registro ha la build."""
+    documento = _samsung_documento(codice, build, regione)
+    if not documento:
+        return item
+    pezzi = []
+    if documento.get("patch"):
+        pezzi.append(f"Patch di sicurezza {documento['patch']}")
+    pezzi.append(f"data della regione {documento['regione']}")
+    if documento.get("novita"):
+        pezzi.append(documento["novita"])
+    return replace(item, published=documento["pubblicato"],
+                   link=documento.get("link") or item.link,
+                   summary=" · ".join(pezzi))
+
+
 # Tetto ai modelli aggiunti dal parco di test: una richiesta per modello, e
 # la scansione gira ogni ora. Chi ne segue 200 sta usando lo strumento in un
 # altro modo, e può interrogarli a comando dalla scheda Parco di test.
@@ -3456,26 +3666,23 @@ def fetch_samsung_fus() -> tuple[list[RawItem], str | None]:
         try:
             pda, android_version, csc = _samsung_fus_latest(model)
         except Exception:
-            pda = None
-        return model, display_name, pda, android_version, csc
+            return None
+        item = None
+        if pda:
+            item = _data_samsung(RawItem(
+                title=f"Samsung {display_name} — build {pda} ({csc})",
+                link=f"https://fota-cloud-dn.ospserver.net/firmware/{csc}/{model}/version.xml",
+                brand=C.SAMSUNG,
+                device=f"Galaxy {display_name.replace('Galaxy ', '')}",
+                model_code=model,
+                build=pda,
+                android_version=int(android_version) if android_version else None,
+                size_info="Controllo versione ufficiale (endpoint FOTA)",
+            ), model, pda, csc)
+        return item
 
-    items = []
     with ThreadPoolExecutor(max_workers=10) as pool:
-        for model, display_name, pda, android_version, csc in pool.map(
-                _check, _samsung_da_controllare()):
-            if not pda:
-                continue
-            items.append(
-                RawItem(
-                    title=f"Samsung {display_name} — build {pda} ({csc})",
-                    link=f"https://fota-cloud-dn.ospserver.net/firmware/{csc}/{model}/version.xml",
-                    brand=C.SAMSUNG,
-                    device=f"Galaxy {display_name.replace('Galaxy ', '')}",
-                    build=pda,
-                    android_version=int(android_version) if android_version else None,
-                    size_info="Controllo versione ufficiale (endpoint FOTA)",
-                )
-            )
+        items = [item for item in pool.map(_check, _samsung_da_controllare()) if item]
     if not items:
         return [], f"nessun modello raggiungibile su {len(SAMSUNG_FUS_DEVICES)} in elenco"
     return items, None
@@ -3983,6 +4190,11 @@ SOURCES: list[Source] = [
            "JavaScript e non è leggibile con una richiesta semplice — finché non "
            "si trova una fonte stabile, questi item restano marcati BETA e fuori "
            "dalle notifiche automatiche."),
+    Source("pixel_stabile", "Google Pixel — build stabile (archivio build.prop)",
+           C.TRUST_CURATED, fetch_pixel_stabile, C.PIXEL, pixel_stabile.HOMEPAGE,
+           "Archivio community generato dalle immagini OTA di Google: build, "
+           "Android e patch del canale stabile per 25 Pixel (dal 6 all'11 Pro "
+           "Fold). Non pubblica la data di rilascio."),
     Source("xiaomi_tracker", "Xiaomi — MIUI/HyperOS Updates Tracker", C.TRUST_STRUCTURED,
            fetch_xiaomi, C.XIAOMI, "https://xiaomifirmwareupdater.com",
            "Dataset community aggiornato di continuo, per singolo codename."),
@@ -4556,7 +4768,7 @@ def _lookup_samsung(model_name: str) -> list[RawItem]:
         if not pda:
             continue
         items.append(
-            RawItem(
+            _data_samsung(RawItem(
                 title=f"{_nome_ufficiale(code, code)} ({code}) — build {pda} ({csc})",
                 link=f"https://fota-cloud-dn.ospserver.net/firmware/{csc}/{code}/version.xml",
                 brand=C.SAMSUNG,
@@ -4565,7 +4777,7 @@ def _lookup_samsung(model_name: str) -> list[RawItem]:
                 build=pda,
                 android_version=int(android_version) if android_version else None,
                 size_info=f"Controllo versione ufficiale (endpoint FOTA) · {code}",
-            )
+            ), code, pda, csc)
         )
         break
     return items
@@ -5133,6 +5345,11 @@ _STRUCTURED_LOOKUPS_LIST = [
     StructuredLookup(C.SAMSUNG, _lookup_samsung, "alto", "controllo versione Samsung"),
     StructuredLookup(C.APPLE, _lookup_apple, "alto", "firmware Apple per dispositivo"),
     StructuredLookup(C.VIVO, _lookup_motorola, "alto", "firmware Motorola per codice"),
+    # La stabile PRIMA della beta: è la risposta alla domanda «a che versione
+    # sta il telefono», e fino al 24/12/2026 non la dava nessuno.
+    StructuredLookup(C.PIXEL, _lookup_pixel_stabile, "basso",
+                     "build stabile Pixel (archivio build.prop, non ufficiale)",
+                     fetch_pixel_stabile, trust=C.TRUST_CURATED),
     StructuredLookup(C.PIXEL, _lookup_pixel, "basso", "immagini OTA ufficiali Pixel",
                      fetch_pixel_ota, firmware_kind=C.FW_BETA),
     StructuredLookup(C.VIVO, _lookup_vivo, "basso", "piano ufficiale vivo",

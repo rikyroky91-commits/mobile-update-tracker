@@ -1533,10 +1533,9 @@ class TestCatalogoCodiciMotorola(unittest.TestCase):
 
 class TestPixelOtaPerPosizione(unittest.TestCase):
     """La pagina Pixel OTA e' cambiata piu' volte (Google ha ristrutturato il
-    sito). Questi test proteggono il pattern chiave: dispositivo e build si
-    associano per POSIZIONE nella tabella, non tramite una mappa di
-    nomi-in-codice, cosi' un codename mai visto prima (es. Pixel 10) non
-    rompe l'estrazione."""
+    sito). Un codename mai visto prima (allora il Pixel 10) si associa per
+    POSIZIONE nella tabella; quelli noti, dal 24/12/2026, dal nome del file:
+    vedi `test_revisione_dicembre.py`."""
 
     def test_dispositivi_e_build_nello_stesso_ordine(self):
         html = (
@@ -1545,7 +1544,7 @@ class TestPixelOtaPerPosizione(unittest.TestCase):
             "| Pixel 10 | frankel_beta-ota-bp41.250916.015.a1-44d384b0.zip |\n"
         )
         devices = re.findall(sources._PIXEL_DEVICE_RE.pattern, html)
-        builds = [m.group(1) for m in sources._PIXEL_FILENAME_RE.finditer(html)]
+        builds = [m.group(2) for m in sources._PIXEL_FILENAME_RE.finditer(html)]
         self.assertEqual(devices, ["Pixel 6", "Pixel 9 Pro Fold", "Pixel 10"])
         self.assertEqual(len(builds), 3)
         self.assertIn("bp41.250916.015", builds[0])

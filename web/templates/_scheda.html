@@ -68,9 +68,15 @@
     {% if scheda.patch_fino_a %}
     {# Dato operativo che non sta da nessun'altra parte: dice se un
        dispositivo del parco è ancora vivo o è già fuori supporto. #}
-    <p class="supporto">Patch di sicurezza garantite fino al
+    <p class="supporto">{% if scheda.patch_scadute %}<strong>Fuori supporto</strong>: patch di sicurezza finite il{% else %}Patch di sicurezza garantite fino al{% endif %}
       <strong>{{ scheda.patch_fino_a }}</strong>
       {%- if scheda.patch_cadenza %} · cadenza {{ scheda.patch_cadenza }}{% endif %}</p>
+    {% elif scheda.patch_scadute %}
+    <p class="supporto"><strong>Fuori supporto</strong>: non riceve più patch di sicurezza</p>
+    {% endif %}
+    {% if scheda.android_fino_a %}
+    <p class="supporto">Nuove versioni di Android {{ "finite il" if scheda.android_scaduto else "fino al" }}
+      <strong>{{ scheda.android_fino_a }}</strong>{% if scheda.supporto_fonte %} · fonte {{ scheda.supporto_fonte }}{% endif %}</p>
     {% endif %}
 
     {# L'AVVERTENZA STA ACCANTO AI NUMERI, non in fondo alla pagina: chi

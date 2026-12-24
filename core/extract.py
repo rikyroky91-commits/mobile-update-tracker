@@ -482,7 +482,29 @@ _PATCH_MONTH_ALT_RE = re.compile(
 # potrebbero tornare entrambi.
 #
 # Il GIORNO non c'è: si sa il mese, e si dice il mese.
-_ANNI_BUILD_SAMSUNG = {chr(ord("R") + i): 2018 + i for i in range(12)}
+#
+# DOPO LA Z. L'alfabeto è partito con A=2001 e finisce col 2026: le build del
+# 2027 hanno bisogno di un'altra lettera. Samsung non l'ha annunciata; la
+# lettura più ovvia, e quella che danno le testate del settore, è che si
+# ricominci dalla A. Qui la si accetta SOLO quando il calendario la rende
+# possibile (dal mese prima dell'anno in questione), così finché non è il
+# momento una «A» resta «non lo so». Senza questa regola ogni build del 2027
+# sarebbe risultata illeggibile, cioè PIÙ VECCHIA di tutte, e il confronto fra
+# regioni avrebbe scelto il firmware del 2026.
+def anno_da_lettera_samsung(lettera: str, oggi=None) -> int | None:
+    from datetime import datetime, timezone
+
+    lettera = (lettera or "").strip().upper()
+    if len(lettera) != 1 or not "A" <= lettera <= "Z":
+        return None
+    oggi = oggi or datetime.now(timezone.utc)
+    anno = 2001 + ord(lettera) - ord("A")
+    if anno < 2018:             # sotto la R (2018) può essere solo il giro nuovo
+        anno += 26
+    limite = oggi.year + 1 if oggi.month == 12 else oggi.year
+    return anno if anno <= limite else None
+
+
 _MESI_BUILD_SAMSUNG = {chr(ord("A") + i): i + 1 for i in range(12)}
 _MESI_ITALIANO = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
                   "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre")
@@ -495,15 +517,37 @@ def mese_da_build_samsung(build: str) -> tuple[int, int] | None:
     testo = (build or "").strip().upper()
     if not _RE_BUILD_SAMSUNG.match(testo) or len(testo) < 4:
         return None
-    anno, mese = _ANNI_BUILD_SAMSUNG.get(testo[-3]), _MESI_BUILD_SAMSUNG.get(testo[-2])
+    anno, mese = anno_da_lettera_samsung(testo[-3]), _MESI_BUILD_SAMSUNG.get(testo[-2])
     if not anno or not mese:
         return None
     return anno, mese
 
 
+# «CP4A.261205.008.B2» → 5 dicembre 2026: nelle build AOSP di Google il secondo
+# gruppo è una data AAMMGG. È la data del ramo, non quella del rilascio, e
+# vale per i Pixel: altri produttori tengono la sigla AOSP da cui sono partiti
+# mesi prima, quindi il chiamante deve sapere che è un Pixel.
+_RE_BUILD_AOSP = re.compile(r"^[A-Z]{2}\d[A-Z]\.(\d{2})(\d{2})\d{2}\.\d{3}")
+
+
+def mese_da_build_aosp(build: str) -> tuple[int, int] | None:
+    trovato = _RE_BUILD_AOSP.match((build or "").strip().upper())
+    if not trovato:
+        return None
+    anno, mese = 2000 + int(trovato.group(1)), int(trovato.group(2))
+    return (anno, mese) if 1 <= mese <= 12 and anno >= 2015 else None
+
+
 def mese_leggibile(build: str) -> str | None:
     """«luglio 2026», o None se la build non dice quando è uscita."""
-    quando = mese_da_build_samsung(build)
+    return _mese_scritto(mese_da_build_samsung(build))
+
+
+def mese_leggibile_pixel(build: str) -> str | None:
+    return _mese_scritto(mese_da_build_aosp(build))
+
+
+def _mese_scritto(quando: tuple[int, int] | None) -> str | None:
     if not quando:
         return None
     anno, mese = quando

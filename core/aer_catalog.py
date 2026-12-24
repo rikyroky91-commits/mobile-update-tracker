@@ -102,6 +102,8 @@ _salta_cache_archivio_una_volta = False
 # di fatto; si è visto solo quando un test ha provato a forzare la scadenza.
 _scaricato_a: float | None = None
 _status = "non ancora caricato"
+RITENTA_DOPO_SECONDI = 300
+_fallito_a: float | None = None
 
 
 def status() -> str:
@@ -110,8 +112,9 @@ def status() -> str:
 
 def reset_cache() -> None:
     global _dispositivi, _per_nome, _per_codice, _scaricato_a, _status
-    global _salta_cache_archivio_una_volta
+    global _salta_cache_archivio_una_volta, _fallito_a
     with _lock:
+        _fallito_a = None
         _dispositivi = None
         _per_nome = {}
         _per_codice = {}
@@ -312,8 +315,14 @@ def _indicizza(voci: list[dict]) -> tuple[list[dict], dict, dict]:
 
 def carica(forza: bool = False) -> list[dict]:
     global _dispositivi, _per_nome, _per_codice, _scaricato_a, _status
-    global _salta_cache_archivio_una_volta
+    global _salta_cache_archivio_una_volta, _fallito_a
     with _lock:
+        # Dopo un guasto si aspetta: `lookup` passa di qui più volte per ogni
+        # pagina, e a catalogo irraggiungibile ogni passaggio pagava da capo
+        # il timeout intero, tenendo il lucchetto (24/12/2026).
+        if (not forza and _fallito_a is not None
+                and time.monotonic() - _fallito_a < RITENTA_DOPO_SECONDI):
+            return _dispositivi or []
         fresco = (
             _dispositivi is not None
             and _scaricato_a is not None
@@ -358,10 +367,12 @@ def carica(forza: bool = False) -> list[dict]:
                 voci = scaricato
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             _status = f"non raggiungibile: {exc}"
+            _fallito_a = time.monotonic()
             # Meglio un catalogo vecchio che nessun catalogo: se c'era già
             # qualcosa in memoria lo si tiene, invece di azzerarlo.
             return _dispositivi or []
         _dispositivi, _per_nome, _per_codice = _indicizza(voci)
+        _fallito_a = None
         _scaricato_a = time.monotonic()
         _status = (f"{len(_dispositivi)} dispositivi, {len(_per_codice)} codici modello"
                    if _status != "catalogo da archivio" else
@@ -380,8 +391,9 @@ def carica_da(voci: list[dict], etichetta: str = "elenco fornito") -> list[dict]
     modulo, che è esattamente il genere di aggancio che si rompe in
     silenzio alla prima riorganizzazione.
     """
-    global _dispositivi, _per_nome, _per_codice, _scaricato_a, _status
+    global _dispositivi, _per_nome, _per_codice, _scaricato_a, _status, _fallito_a
     with _lock:
+        _fallito_a = None
         _dispositivi, _per_nome, _per_codice = _indicizza(list(voci))
         _scaricato_a = time.monotonic()
         _status = (f"{len(_dispositivi)} dispositivi, {len(_per_codice)} codici "

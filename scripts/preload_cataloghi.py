@@ -8,7 +8,7 @@ Render, cosi' la prima visita non deve costruire cataloghi da zero.
 from __future__ import annotations
 
 from core import (aer_catalog, imeicheck, modelcodes, motorola_catalog, soc,
-                  sources, specs, storage)
+                  sources, specs, storage, supporto)
 
 
 def main() -> None:
@@ -24,6 +24,7 @@ def main() -> None:
         ("processori", soc._indice_dataset),
         ("catalogo Android Enterprise", aer_catalog.carica),
         ("codici Motorola", motorola_catalog.carica),
+        ("date di supporto", supporto.carica),
         ("bollettino sicurezza Honor", sources.fetch_honor_security_bulletin),
     )
     pronti = []

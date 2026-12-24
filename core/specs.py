@@ -62,7 +62,7 @@ import tarfile
 import threading
 import time
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 try:
@@ -98,6 +98,12 @@ _schede: list[dict] | None = None
 _per_codice: dict[str, dict] = {}
 _per_nome: dict[str, dict] = {}
 _status = "non ancora caricato"
+# Un download fallito senza copia in archivio NON è un catalogo vuoto. Prima
+# lasciava `_schede = []`, che non è `None`: nessuno riprovava più, e un
+# singhiozzo della rete all'avvio toglieva ogni scheda tecnica fino al
+# riavvio successivo — su Oracle, settimane (24/12/2026).
+_RITENTA_DOPO_SECONDI = 600
+_fallito_a: float | None = None
 _curate_per_codice: dict[str, dict] | None = None
 _curate_per_nome: dict[str, dict] | None = None
 
@@ -639,13 +645,16 @@ def carica() -> list[dict]:
     differenza fra i due la vede solo chi cerca un modello uscito la
     settimana scorsa.
     """
-    global _schede, _per_codice, _per_nome, _status
+    global _schede, _per_codice, _per_nome, _status, _fallito_a
     if _schede is not None:
         return _schede
 
     with _lock:
         if _schede is not None:
             return _schede
+        if (_fallito_a is not None
+                and time.monotonic() - _fallito_a < _RITENTA_DOPO_SECONDI):
+            return []
 
         grezzo = None
         etichetta = ""
@@ -684,19 +693,23 @@ def carica() -> list[dict]:
             _status = f"non disponibile: {errore}"
             grezzo = None
 
-        _schede = list(grezzo or [])
+        if not grezzo:
+            _fallito_a = time.monotonic()
+            if _status == "non ancora caricato":
+                _status = "non disponibile (download fallito)"
+            return []
+        _fallito_a = None
+        _schede = list(grezzo)
         _per_codice, _per_nome = indicizza(_schede)
-        if _schede:
-            _status = (f"{len(_schede)} schede, {len(_per_codice)} codici modello "
-                       f"({etichetta})")
-        elif _status == "non ancora caricato":
-            _status = "non disponibile (download fallito)"
+        _status = (f"{len(_schede)} schede, {len(_per_codice)} codici modello "
+                   f"({etichetta})")
         return _schede
 
 
 def reset_cache() -> None:
-    global _schede, _per_codice, _per_nome, _status
+    global _schede, _per_codice, _per_nome, _status, _fallito_a
     with _lock:
+        _fallito_a = None
         _schede = None
         _per_codice = {}
         _per_nome = {}
@@ -778,7 +791,8 @@ def _per_nome_esatto(testo: str, marca: str | None = None) -> Scheda | None:
         riga = _per_nome.get(forma)
         if riga:
             trovata = _a_scheda(riga)
-            if _marca_compatibile(trovata, marca):
+            if (_marca_compatibile(trovata, marca)
+                    and _stesso_produttore(testo, trovata.nome, marca)):
                 return trovata
 
     # RIPIEGO, e solo se non è ambiguo. Si accetta una scheda il cui nome
@@ -795,6 +809,94 @@ def _per_nome_esatto(testo: str, marca: str | None = None) -> Scheda | None:
         if len(candidate) == 1:
             return _a_scheda(candidate[0])
     return None
+
+
+def _per_codici_del_nome(testo: str, marca: str | None = None) -> Scheda | None:
+    """La scheda indicata dai CODICI che portano ufficialmente questo nome.
+
+    GSMArena e i produttori non chiamano le stesse cose allo stesso modo. Per
+    Samsung «Galaxy A07» è la 4G (SM-A075F) e la 5G si chiama «Galaxy A07 5G»;
+    per GSMArena «Galaxy A07» è la 5G. Cercando per nome si prendeva quindi la
+    scheda della 5G con il suo Dimensity 6300 al posto dell'Helio G99, senza
+    nessun avviso. Al contrario «Galaxy A27 5G» non trovava niente, perché là
+    si chiama «Galaxy A27». Trovati il 24/12/2026 su IMEI senza codice modello,
+    che è la forma con cui il database TAC scrive ormai quasi tutti i Samsung.
+
+    Il codice è il ponte: se TUTTI i codici di quel nome portano a una scheda
+    sola, è quella. Se portano a schede diverse non si sceglie.
+    """
+    try:
+        from . import modelcodes
+        codici = modelcodes.codes_for_name(testo)
+    except Exception:  # i cataloghi dei codici non sono obbligatori
+        return None
+    schede = {}
+    for codice in codici or ():
+        riga = _per_codice.get(codice.strip().upper().split("/")[0])
+        if riga:
+            schede[riga["nome"]] = riga
+    if len(schede) != 1:
+        return None
+    trovata = _a_scheda(next(iter(schede.values())))
+    return trovata if _marca_compatibile(trovata, marca) else None
+
+
+_RE_RETE_IN_CODA = re.compile(r"\s+(?:4G|5G|LTE)$", re.IGNORECASE)
+
+
+def _senza_rete(nome: str) -> str:
+    """«Samsung Galaxy A07 4G» e «Galaxy A07» → `a07`."""
+    from . import modelcodes
+    return modelcodes._normalize_name(_RE_RETE_IN_CODA.sub("", (nome or "").strip()))
+
+
+def _corretta_dai_codici(testo: str, trovata: Scheda | None,
+                         marca: str | None = None) -> Scheda | None:
+    """Usa i codici ufficiali per decidere SOLO fra la 4G e la 5G.
+
+    Provata sui 8.293 nomi del database TAC prima di restringerla: lasciata
+    libera, la strada dei codici cambiava anche «Moto X4» in «Moto Z2 Force»,
+    «Motorola Edge» in «Edge 20» e «Motorola V50» in «vivo V50», perché i
+    dataset attribuiscono gli stessi codici a nomi diversi. Tolta la sigla di
+    rete, i due nomi devono essere lo stesso telefono dello stesso produttore;
+    e una scheda già trovata si cambia solo verso la sua gemella «4G», che è
+    il caso misurato (il produttore dà il nome nudo alla 4G, GSMArena alla 5G).
+    """
+    if _RE_RETE_IN_CODA.search(testo.strip()):
+        # Chi scrive «5G» l'ha già detto: si interviene solo se non c'è niente.
+        if trovata is not None:
+            return trovata
+    elif trovata is not None and trovata.fonte != FONTE_LABEL:
+        return trovata          # una scheda verificata a mano non si corregge
+    ufficiale = _per_codici_del_nome(testo, marca)
+    if (ufficiale is None or _senza_rete(ufficiale.nome) != _senza_rete(testo)
+            or not _stesso_produttore(testo, ufficiale.nome, marca)):
+        return trovata
+    if trovata is not None and not (
+            ufficiale.nome.upper().endswith(" 4G") and "(" not in ufficiale.nome):
+        return trovata
+    return ufficiale
+
+
+def _stesso_produttore(chiesto: str, trovato: str, marca: str | None = None) -> bool:
+    """Falso se i due nomi dichiarano produttori diversi.
+
+    `_marca_compatibile` non basta: Motorola e vivo stanno nello stesso gruppo
+    del tracker, e «Motorola V50», tolta la marca, rispondeva «vivo V50». Vale
+    il produttore scritto nel nome; la marca a parte conta solo se il nome non
+    ne dice nessuno."""
+    famiglie = {"motorola": "motorola", "moto": "motorola", "vivo": "vivo",
+                "iqoo": "vivo", "oppo": "oppo", "oneplus": "oneplus",
+                "realme": "realme", "xiaomi": "xiaomi", "redmi": "xiaomi",
+                "poco": "xiaomi", "honor": "honor", "huawei": "huawei",
+                "samsung": "samsung", "galaxy": "samsung"}
+
+    def di(testo: str) -> set[str]:
+        return {famiglie[p] for p in re.findall(r"[a-z]+", testo.lower()) if p in famiglie}
+
+    a, b = di(chiesto) or di(marca or ""), di(trovato)
+    # Il gruppo del tracker («Vivo / iQOO / Motorola») ne nomina più d'uno.
+    return not a or not b or bool(a & b)
 
 
 # Il ripiego per le marche fuori perimetro. È una variabile e non una
@@ -1350,9 +1452,24 @@ def _ripiego_esterno(*indizi: str | None, marca: str | None = None) -> Scheda | 
                 return _a_scheda(riga)
     except Exception:  # il ripiego non deve mai fermare una ricerca
         pass
-    return (_ripiego_honor_ufficiale(*testi, marca=marca)
-            or _ripiego_realme_ufficiale(*testi)
-            or _ripiego_huawei_ufficiale(*testi))
+    ufficiale = (_ripiego_honor_ufficiale(*testi, marca=marca)
+                 or _ripiego_realme_ufficiale(*testi)
+                 or _ripiego_huawei_ufficiale(*testi))
+    if ufficiale:
+        return ufficiale
+    # IL MIRROR GSMARENA È FERMO A LUGLIO 2026 (misurato il 24/12: nessuna
+    # scheda dopo quel mese, il suo autore si è fermato per i 429 del sito).
+    # Galaxy Z Flip8, iPhone 18, Pixel 11 non ci sono e non ci saranno: per i
+    # nomi che dichiarano una di quelle marche si chiede a versus, con lo
+    # stesso filtro severo sul nome e la stessa cache, negativa compresa.
+    for testo in testi:
+        coperta = versus.marca_del_mirror(testo)
+        if coperta:
+            riga = versus.scheda_grezza(testo, _MARCHE.get(coperta.lower(), C.OTHER),
+                                        marca=coperta)
+            if riga:
+                return _a_scheda(riga)
+    return None
 
 
 def cerca(*indizi: str | None, marca: str | None = None) -> Scheda | None:
@@ -1403,7 +1520,8 @@ def cerca(*indizi: str | None, marca: str | None = None) -> Scheda | None:
                 return trovata
 
     for testo in testi:
-        trovata = per_nome(str(testo), marca=marca)
+        trovata = _corretta_dai_codici(
+            str(testo), per_nome(str(testo), marca=marca), marca)
         if trovata:
             return trovata
 

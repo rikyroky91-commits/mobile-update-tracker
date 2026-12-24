@@ -1,8 +1,8 @@
 # Copia completa TAC
 
 - Fonte: https://raw.githubusercontent.com/MoazEb/tac-database/main/tac_full.csv
-- Acquisizione: 8 settembre 2026.
-- 254.997 righe ricevute; 254.717 con TAC normalizzabile conservate.
+- Acquisizione: 24 dicembre 2026.
+- 277.539 righe ricevute; 277.258 con TAC normalizzabile conservate.
 - Formato: Brand,TAC,SPECS, UTF-8, gzip; nessun IMEI completo.
 - Riproduzione: `python scripts/aggiorna_istantanea_tac.py --completa`.
 

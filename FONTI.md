@@ -1,5 +1,30 @@
 # Fonti dati — indagine completa e verdetti
 
+## Aggiornamento 24 dicembre 2026: quattro fonti nuove, una da non prendere
+
+| Fonte | Cosa dà | Come è stata verificata |
+|---|---|---|
+| **Samsung, registro aggiornamenti** `doc.samsungmobile.com/{MODELLO}/{CSC}/doc.html` → `…/ita.html` | ufficiale: per ogni build, data di pubblicazione, Android, livello di patch, novità in italiano | letta nel browser su SM-S921B (EUX): build S921BXXSKEZL1, uscita il 2026-12-21, patch 2026-12-05. **Non provata dal server**: il container di lavoro non raggiunge il dominio. Una regione senza pagina risponde 403 «AccessDenied» (SM-A165F/ITV) |
+| **Pixel stabile** `index.json` di `build.prop` (Bernstein94, kukIux, VictorGabriel7Dev) | community: build, Android e patch del canale stabile per 25 Pixel, dal 6 all'11 Pro Fold | scaricata e letta dal vero; generata il 15/12/2026. Le build coincidono con la stampa per 8 Pro e 10 Pro; per l'11 Pro la stampa dà il suffisso `.B2` (Verizon) e l'archivio `.A2`. Niente data di rilascio |
+| **endoflife.date** (file prodotto su GitHub, licenza MIT) | fine degli aggiornamenti Android e delle patch: 849 modelli Samsung, Pixel, OnePlus, Motorola, Fairphone, Sony, Nokia | scaricata e letta dal vero |
+| **Elenco Google Play, copia** `androidtrackers/certified-android-devices` | gli stessi codici del CSV di Google, risincronizzati ogni giorno | solo ripiego, quando Google non risponde e in archivio non c'è niente |
+
+**Il database TAC principale è cresciuto** da 254.703 a 277.244 TAC (+22.558 nuovi).
+I Samsung nuovi arrivano **tutti senza codice modello** («SAMSUNG GALAXY A27 5G»):
+da qui la ricerca della scheda per nome, passando dai codici ufficiali.
+
+**Il mirror delle schede GSMArena è fermo a luglio 2026** (4.766 schede, nessuna
+uscita dopo quel mese). Per i modelli successivi si chiede a versus.com.
+
+Guardate e scartate:
+- `sksalapur/gsmarena-scraper`: ha HONOR, realme e Huawei, ma dichiara di aggirare
+  i blocchi di GSMArena, è dell'agosto 2025 e ha campi sbagliati («Honor 10 Lite»
+  con «Contrast ratio» al posto dello schermo).
+- API OTA di OPPO/OnePlus/realme (`realme-ota`, OPlus-Tracker e simili): resta il
+  verdetto già scritto qui sotto, chiedono di fingersi il telefono.
+- `roms.danielspringer.at/api/ota.php`: darebbe le build OnePlus/OPPO/realme, ma il
+  sito blocca per IP chi lo interroga in automatico. Da usare solo con un accordo.
+
 ## Aggiornamento 9 settembre 2026: marchi prioritari
 
 Le verifiche storiche sotto non descrivono tutte le integrazioni attuali.
@@ -78,7 +103,7 @@ verificabile; non sostituirla con la versione di fabbrica del C60.
 | **Samsung FOTA** | `fota-cloud-dn.ospserver.net/firmware/{CSC}/{MODEL}/version.xml` | **ogni Samsung** | vedi sotto: oggi ne usa 23 su migliaia |
 | **Apple** | `api.ipsw.me/v4/device/{id}` | ogni iPhone/iPad | già in uso, solida |
 | **Apple, numeri A** | pagina ufficiale `support.apple.com/en-us/108044` → `data/apple_codici_modello.csv` | ogni iPhone (208 codici, 55 modelli; iPad no) | dal 10/11/2026; tabella nel repository, si rigenera a mano con `scripts/aggiorna_codici_apple.py` |
-| **Google Pixel** | pagine OTA `developer.android.com` | ogni Pixel | già in uso |
+| **Google Pixel** | pagine OTA `developer.android.com` | ogni Pixel | solo beta; la stabile dal 24/12/2026 (vedi in cima) |
 | **Xiaomi** | tracker MIUI/HyperOS (YAML) | ~1300 device | già in uso, comunitaria ma curata |
 | **Motorola** | mirror `lolinet.com` | ~35 modelli | già in uso |
 

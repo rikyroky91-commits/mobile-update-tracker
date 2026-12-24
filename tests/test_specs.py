@@ -186,7 +186,7 @@ class TestRipiegoEsternoConMarca(unittest.TestCase):
         self._scheda_grezza = versus.scheda_grezza
         self.chiamate_scheda_grezza = []
 
-        def finta_scheda_grezza(nome, marca_tracker=""):
+        def finta_scheda_grezza(nome, marca_tracker="", marca=None):
             self.chiamate_scheda_grezza.append(nome)
             # Risponde solo a un nome commerciale vero con la marca già
             # scritta in testa — mai a un codice, che versus.com non
@@ -234,12 +234,13 @@ class TestRipiegoEsternoConMarca(unittest.TestCase):
         self.assertIsNotNone(scheda)
         self.assertEqual(self.chiamate_scheda_grezza, ["realme Note 60"])
 
-    def test_indizio_di_marca_sconosciuta_viene_ignorato(self):
-        """Una marca che versus.com non copre (es. «Samsung») non deve
-        fabbricare un nome finto: quella marca ha già GSMArena."""
+    def test_marca_del_mirror_si_chiede_per_nome_e_mai_per_codice(self):
+        """Dal 24/12/2026 anche le marche del mirror GSMArena si chiedono a
+        versus quando la scheda manca, perché il mirror è fermo a luglio 2026.
+        Vale solo per il nome commerciale: un codice là non esiste."""
         self.assertIsNone(
             specs._ripiego_esterno("SM-S921B", "Galaxy S24", marca="Samsung"))
-        self.assertEqual(self.chiamate_scheda_grezza, [])
+        self.assertEqual(self.chiamate_scheda_grezza, ["Galaxy S24"])
 
     def test_cerca_passa_la_marca_al_ripiego(self):
         """`specs.cerca` (il punto d'ingresso vero, usato da

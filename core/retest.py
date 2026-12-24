@@ -197,6 +197,15 @@ def confronta(device: dict, baseline: dict | None) -> dict:
             if vecchio not in (None, ""):
                 mancanti.append(etichetta)
             continue
+        if vecchio in (None, "") and any(prima[c] not in (None, "") for c, _ in CAMPI):
+            # IL CONTRARIO DEL CASO QUI SOPRA, e vale lo stesso: un campo che
+            # prima non si conosceva e ora sì è una fonte in più, non un
+            # aggiornamento del telefono. Senza questa riga il giorno in cui
+            # Samsung e Pixel hanno avuto il livello di patch (24/12/2026)
+            # tutto il parco sarebbe diventato «da ritestare» per «Patch None
+            # → 2026-12». Se della baseline non si sapeva NIENTE, invece, il
+            # dato nuovo si mostra come prima: non c'è altro con cui decidere.
+            continue
         voce = {
             "campo": campo,
             "etichetta": etichetta,

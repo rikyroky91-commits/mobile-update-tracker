@@ -105,6 +105,10 @@ FONTE_LABEL = "versus.com"
 # del telefono; un «non trovato» invece scade, perché il catalogo cresce.
 _TTL_TROVATA_ORE = 24 * 30
 _TTL_MANCANTE_ORE = 24 * 7
+# «Non ha risposto» non è «non ce l'ha». Prima un singhiozzo della rete si
+# ricordava come assenza, e quel telefono restava senza scheda una settimana.
+_TTL_GUASTO_ORE = 1
+_esito_rete = threading.local()
 _BLOB_CACHE = "versus_schede_json"
 
 # Una pagina prodotto vera pesa 450-480 kB. Sotto questa soglia è una
@@ -164,6 +168,30 @@ def marca_scoperta(*testi: str | None) -> str | None:
             if parole[0] == prefisso:
                 return marca
     return None
+
+
+# Le marche che il mirror GSMArena copre SOLO fino a quando si è fermato. Un
+# elenco a parte, e non righe in più là sopra, perché `marca_scoperta` risponde
+# a un'altra domanda («questa marca il mirror non ce l'ha») e decide anche i
+# nomi mostrati. `(prima parola, marca da mettere davanti su versus)`.
+_MARCHE_DEL_MIRROR = (
+    ("samsung", "Samsung"), ("galaxy", "Samsung"),
+    ("google", "Google"), ("pixel", "Google"),
+    ("apple", "Apple"), ("iphone", "Apple"),
+    ("motorola", "Motorola"), ("moto", "Motorola"),
+    ("oneplus", "OnePlus"), ("oppo", "Oppo"),
+    ("vivo", "Vivo"), ("iqoo", "Vivo"),
+    ("xiaomi", "Xiaomi"), ("redmi", "Xiaomi"), ("poco", "Xiaomi"),
+    ("sony", "Sony"), ("nokia", "Nokia"),
+)
+
+
+def marca_del_mirror(testo: str | None) -> str | None:
+    parole = re.sub(r"[^a-z0-9 ]+", " ", (testo or "").lower()).split()
+    # Una parola sola («Pixel», «Galaxy») non è un modello da cercare.
+    if len(parole) < 2 or not any(c.isdigit() for p in parole[1:] for c in p):
+        return None
+    return dict(_MARCHE_DEL_MIRROR).get(parole[0])
 
 
 # ======================================================================
@@ -243,8 +271,12 @@ def _scarica(url: str, parametri: dict | None = None):
         risposta = requests.get(url, params=parametri, timeout=C.HTTP_TIMEOUT + 10,
                                 headers={"User-Agent": C.USER_AGENT})
     except Exception:
+        _esito_rete.guasto = True
         return None
-    if getattr(risposta, "status_code", 0) != 200:
+    stato = getattr(risposta, "status_code", 0)
+    if stato != 200:
+        if stato in (403, 429) or stato >= 500:
+            _esito_rete.guasto = True
         return None
     return risposta
 
@@ -554,7 +586,8 @@ def _scaduta(voce: dict) -> bool:
                - datetime.fromisoformat(voce.get("quando") or "")).total_seconds() / 3600
     except ValueError:
         return True
-    limite = _TTL_TROVATA_ORE if voce.get("riga") else _TTL_MANCANTE_ORE
+    limite = (_TTL_TROVATA_ORE if voce.get("riga")
+              else _TTL_GUASTO_ORE if voce.get("guasto") else _TTL_MANCANTE_ORE)
     return eta >= limite
 
 
@@ -615,7 +648,8 @@ def status() -> str:
 # ======================================================================
 # La porta d'ingresso
 # ======================================================================
-def scheda_grezza(nome: str, marca_tracker: str = "") -> dict | None:
+def scheda_grezza(nome: str, marca_tracker: str = "",
+                  marca: str | None = None) -> dict | None:
     """La scheda di un modello realme/HONOR/Huawei/Nothing, o None.
 
     Restituisce la stessa forma di `specs.leggi_scheda`, pronta per
@@ -623,7 +657,7 @@ def scheda_grezza(nome: str, marca_tracker: str = "") -> dict | None:
     deve togliere una sezione dalla pagina, non farla fallire.
     """
     global _status
-    marca = marca_scoperta(nome)
+    marca = marca or marca_scoperta(nome)
     if not marca:
         return None
 
@@ -638,6 +672,7 @@ def scheda_grezza(nome: str, marca_tracker: str = "") -> dict | None:
             _status = f"{len(cache)} modelli ricordati (da archivio)"
             return voce.get("riga")
 
+    _esito_rete.guasto = False
     try:
         scelto = risolvi(nome, marca)
         riga = None
@@ -659,6 +694,8 @@ def scheda_grezza(nome: str, marca_tracker: str = "") -> dict | None:
     with _lock:
         cache = _leggi_cache()
         cache[chiave_cache] = {"quando": _adesso(), "riga": riga}
+        if riga is None and getattr(_esito_rete, "guasto", False):
+            cache[chiave_cache]["guasto"] = True
         _scrivi_cache()
         trovate = sum(1 for v in cache.values() if v.get("riga"))
         _status = f"{trovate} schede su {len(cache)} modelli chiesti"

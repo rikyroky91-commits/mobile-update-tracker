@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -41,7 +42,9 @@ class _SitoNuovo(unittest.TestCase):
             "build": "S921BXXU5C", "os_version": "Android 16",
             "source": "sammobile", "source_label": "SamMobile",
             "severity": "SECURITY", "color": "#cc0000",
-            "published": "2026-08-15T10:00:00+00:00", "is_relevant": 1,
+            # Relativa a oggi: con la data scritta a mano questi test sono
+            # diventati rossi da soli novanta giorni dopo, senza modifiche.
+            "published": (datetime.now(timezone.utc) - timedelta(days=40)).isoformat(), "is_relevant": 1,
         })
 
         from fastapi.testclient import TestClient

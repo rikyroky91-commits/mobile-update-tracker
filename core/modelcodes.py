@@ -31,6 +31,7 @@ import csv
 import os
 import re
 import io
+import json
 from datetime import datetime, timezone
 
 try:
@@ -311,12 +312,46 @@ def _build_mobilemodels_index() -> dict[str, list[str]]:
     return index
 
 
+# Una copia dello stesso elenco Google, risincronizzata ogni giorno su GitHub
+# (24/12/2026: 66.000 codici, ultimo giro il 23). Serve solo quando Google non
+# risponde E non c'è una copia in archivio: senza, si perdevano in un colpo
+# sette codici su otto.
+GOOGLE_PLAY_COPIA_URL = ("https://raw.githubusercontent.com/androidtrackers/"
+                         "certified-android-devices/master/by_model.json")
+
+
+def _righe_dalla_copia(grezzo: bytes) -> bytes | None:
+    """`{modello: [{brand, name, device}]}` → il CSV che Google pubblica."""
+    try:
+        dati = json.loads(grezzo.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    if not isinstance(dati, dict) or not dati:
+        return None
+    uscita = io.StringIO()
+    scrivi = csv.writer(uscita)
+    scrivi.writerow(["Retail Branding", "Marketing Name", "Device", "Model"])
+    for modello, voci in dati.items():
+        for voce in voci if isinstance(voci, list) else ():
+            if isinstance(voce, dict):
+                scrivi.writerow([voce.get("brand") or "", voce.get("name") or "",
+                                 voce.get("device") or "", modello])
+    return uscita.getvalue().encode("utf-16")
+
+
 def _build_google_play_index() -> dict[str, list[str]]:
     raw = _cached_bytes(
         GOOGLE_PLAY_URL, "google_play", "modelcodes_gp_bytes", "modelcodes_gp_fetched_at"
     )
     if not raw:
-        return {}
+        guasto = _status["google_play"]
+        copia = _download(GOOGLE_PLAY_COPIA_URL, "google_play")
+        raw = _righe_dalla_copia(copia) if copia else None
+        if not raw:
+            _status["google_play"] = guasto
+            return {}
+        # NON si salva in archivio: al prossimo giro si riprova con Google.
+        _status["google_play"] += " (dalla copia su GitHub)"
     # Questo file è UTF-16 (LE, con BOM), non UTF-8: decodificarlo come UTF-8
     # produce testo con un carattere ogni due sbagliato invece di un errore
     # esplicito — un fallimento silenzioso, esattamente il tipo di bug già
@@ -1120,6 +1155,20 @@ def codes_for_name(name: str) -> list[str]:
 def _compatta(chiave: str) -> str:
     """Il nome senza spazi: «reno 14» e «reno14» danno la stessa chiave."""
     return re.sub(r"\s+", "", chiave or "")
+
+
+def rinfresca() -> bool:
+    """Ricostruisce l'indice con i dati nuovi, senza lasciare buchi intanto.
+
+    L'indice in memoria non scadeva mai: il download aveva la sua scadenza,
+    ma nessuno lo richiedeva più finché il processo restava acceso. Vedi
+    `web/main.py::_rinfresca_i_cataloghi`.
+    """
+    nuovo = _build_index()
+    if not nuovo:
+        return False
+    carica_indice(nuovo)
+    return True
 
 
 def reset_cache() -> None:

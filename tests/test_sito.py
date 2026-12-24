@@ -2060,7 +2060,7 @@ class TestRicercaPerImei(_Sito):
         self.assertIn("Unisoc Tiger T612", pagina)
         self.assertIn("5000 mAh", pagina)
         self.assertIn("6,74 pollici", pagina)
-        self.assertEqual(specs._schede, [], "il catalogo bulk non deve essere caricato")
+        self.assertFalse(specs._schede, "il catalogo bulk non deve essere caricato")
 
     def test_imei_mantiene_marca_modello_e_android_della_scheda(self):
         """Il codice è una chiave tecnica, non il titolo della pagina."""

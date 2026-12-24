@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -31,13 +32,15 @@ class TestTraduzioni(unittest.TestCase):
         C.DB_PATH = self._db
         storage.reset_state()
         storage.init_db()
+        # Relativa a oggi, come le finestre che il codice applica.
+        quando = datetime.now(timezone.utc) - timedelta(days=5)
         with storage.transaction() as conn:
             for i, titolo in enumerate(["Galaxy S24 gets One UI 8", "Pixel 9 receives the September patch"]):
                 conn.execute(
                     "INSERT INTO updates (id, brand, device_model, title, summary, firmware_kind,"
                     " is_relevant, published, first_seen, last_seen) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (f"u{i}", "Samsung", "Galaxy S24", titolo, "Rollout started in Europe.",
-                     "reported", 1, "2026-09-25", "2026-09-25T10:00:00", "2026-09-25T10:00:00"))
+                     "reported", 1, *[quando.isoformat()] * 3))
         self._env = {k: os.environ.get(k) for k in ("GEMINI_API_KEY", "BACKUP_SOLO_LETTURA")}
         os.environ["GEMINI_API_KEY"] = "finta"
         os.environ.pop("BACKUP_SOLO_LETTURA", None)

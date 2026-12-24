@@ -104,7 +104,7 @@ def test_refresh_segue_scadenza_reale_del_download(catalogo, monkeypatch):
     monkeypatch.setattr(imeicheck, 'datetime', Orologio)
     for chiave in (imeicheck._META_FETCHED_KEY, imeicheck._META_IMEIDB_FETCHED,
                    imeicheck._META_FALLBACK_FETCHED):
-        storage.set_meta(chiave, (Orologio.adesso - timedelta(days=13)).isoformat())
+        storage.set_meta(chiave, (Orologio.adesso - timedelta(hours=imeicheck._REFRESH_HOURS - 24)).isoformat())
     letture = []
     def righe():
         letture.append(1)

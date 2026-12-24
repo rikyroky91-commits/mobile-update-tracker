@@ -95,7 +95,9 @@ _META_BYTES_KEY = "imei_tacdb_bytes"
 _META_FETCHED_KEY = "imei_tacdb_fetched_at"
 _META_XLSX_BYTES = "imei_tacdb_xlsx_bytes"
 _META_XLSX_FETCHED = "imei_tacdb_xlsx_fetched_at"
-_REFRESH_HOURS = 24 * 14  # database molto stabile, un refresh ogni due settimane basta
+# Una settimana: il database principale nell'autunno 2026 ha aggiunto più di
+# ventimila TAC in un mese, quasi tutti di telefoni appena usciti.
+_REFRESH_HOURS = 24 * 7
 
 # Etichette delle fonti, in ordine di precedenza. L'ordine È la regola: chi
 # viene prima vince quando due fonti dicono cose diverse sullo stesso TAC.
@@ -2736,6 +2738,13 @@ _CODE_PATTERNS = [
     re.compile(r"\b2\d{3,7}[A-Z][A-Z0-9]{1,6}\b"),
     re.compile(r"\bM\d{4}[A-Z][A-Z0-9]{1,5}\b"),
     re.compile(r"\bTA-\d{4}\b"),                        # Nokia: TA-1234
+    # Google: `GOOGLE GBC0H`, `Google G25QD`. G più quattro caratteri con
+    # almeno una cifra, e solo dietro la parola «Google»: da soli sarebbero
+    # indistinguibili da mille altre sigle. I cataloghi li traducono
+    # (GBC0H → Pixel 11 Pro XL), e senza riconoscerli un Pixel restava
+    # «Google Gbc0h», senza scheda e senza firmware (24/12/2026).
+    re.compile(r"(?<=GOOGLE )G(?=[A-Z0-9]{0,3}\d)[A-Z0-9]{4}\b"),
+    re.compile(r"(?<=Google )G(?=[A-Z0-9]{0,3}\d)[A-Z0-9]{4}\b"),
     # vivo/iQOO: V2124, V2307, V2529, V2283A. UNA lettera sola, ed è per
     # questo che mancavano: il pattern generico qui sotto ne pretende
     # almeno due, quindi NESSUN codice vivo veniva riconosciuto.
@@ -2908,6 +2917,15 @@ def _best_name(nome_grezzo: str, codice: str | None) -> str:
             # sostituire il nome con quello di un modello diverso.
             if _same_words(candidato, nome_grezzo):
                 return " ".join(candidato.split())
+        # IL NOME IN CODICE CON ACCANTO IL SUO CODICE MODELLO. Per Motorola il
+        # database scrive «AVIATOR26, Motorola XT2611-3»: «Aviator26» non è un
+        # nome in commercio, ma XT2611-3 sì che si traduce («motorola edge 70
+        # max»). Stessa cosa quando il «nome» è il codice ripetuto («GOOGLE
+        # GBC0H»). Solo se la traduzione è UNA: con due nomi regionali si
+        # tiene quello della fonte, che almeno non sceglie per noi.
+        if len({" ".join(u.lower().split()) for u in ufficiali}) == 1 and (
+                _e_nome_in_codice(nome_grezzo, codice)):
+            return " ".join(ufficiali[0].split())
     # UNA SIGLA RESTA COME L'HANNO SCRITTA. `prettify_model` mette le
     # maiuscole come le mette un nome commerciale — «FOGO5G23» diventa
     # «Fogo5g23», che non è né il dato del database né un nome di
@@ -2918,7 +2936,27 @@ def _best_name(nome_grezzo: str, codice: str | None) -> str:
     if (" " not in pulito and any(c.isdigit() for c in pulito)
             and any(c.isalpha() for c in pulito)):
         return pulito
-    return prettify_model(nome_grezzo)
+    bello = prettify_model(nome_grezzo)
+    if codice:
+        # Lo stesso vale per il codice DENTRO il nome: «OPPO CPH2809» usciva
+        # «Oppo Cph2809», che non si ritrova in nessun catalogo.
+        bello = re.sub(rf"(?<![A-Za-z0-9]){re.escape(codice)}(?![A-Za-z0-9])", codice,
+                       bello, flags=re.IGNORECASE)
+    return bello
+
+
+def _e_nome_in_codice(nome: str, codice: str) -> bool:
+    """«AVIATOR26» accanto a un codice XT, o il codice modello ripetuto."""
+    parole = re.sub(r"^(?:motorola|google|oppo|oneplus|realme|vivo|redmi|poco|xiaomi|"
+                    r"honor|huawei|samsung)\s+", "", " ".join((nome or "").split()),
+                    flags=re.IGNORECASE).split()
+    if len(parole) != 1:
+        return False
+    if _chiave_codice(parole[0]) == _chiave_codice(codice):
+        return True
+    return (codice.upper().startswith("XT")
+            and bool(re.fullmatch(r"[A-Za-z]{4,}(?:\d{2})?", parole[0]))
+            and parole[0].lower() not in {"razr", "signature", "thinkphone", "defy"})
 
 
 def _same_words(a: str, b: str) -> bool:
@@ -2945,6 +2983,23 @@ def describe(brand: str, specs: str) -> str:
     parsed = parse_specs(brand, specs)
     extra = [x for x in (parsed["code"], parsed["year"], parsed["maker"]) if x]
     return f"{parsed['model']} ({', '.join(extra)})" if extra else parsed["model"]
+
+
+def rinfresca() -> bool:
+    """Riscarica i database scaduti e ricostruisce l'indice, se è cambiato.
+
+    I DOWNLOAD FUORI DAL LUCCHETTO: `_build_index` li farebbe tenendo
+    `_LOCK_INDICE`, e per tutta la loro durata nessuno potrebbe cercare un
+    IMEI. Una volta in archivio, la ricostruzione costa un paio di secondi.
+    """
+    global _memory_index
+    _cached_bytes()
+    _cached_bytes_url(TAC_DB_IMEIDB_URL, _META_IMEIDB_BYTES, _META_IMEIDB_FETCHED,
+                      minimo=100_000)
+    _cached_bytes_url(TAC_DB_FALLBACK_URL, _META_FALLBACK_BYTES, _META_FALLBACK_FETCHED)
+    with _LOCK_INDICE:
+        _memory_index = _build_index()
+    return True
 
 
 def libera_indice() -> bool:

@@ -258,6 +258,10 @@ def _soc_apple(identificatore: str) -> Soc | None:
 
 # Pixel: la generazione determina il Tensor, senza varianti di mercato.
 _PIXEL: list[tuple[re.Pattern, tuple[str, str]]] = [
+    # 11 e 10a dai file di sistema delle immagini OTA (`core/pixel_stabile.py`,
+    # 24/12/2026). Il 10a ha il chip della generazione prima: non è un errore.
+    (re.compile(r"\bpixel\s*11\b", re.I), ("Google", "Tensor G6")),
+    (re.compile(r"\bpixel\s*10a\b", re.I), ("Google", "Tensor G4")),
     (re.compile(r"\bpixel\s*10\b", re.I), ("Google", "Tensor G5")),
     (re.compile(r"\bpixel\s*9\b|\bpixel\s*9a\b", re.I), ("Google", "Tensor G4")),
     (re.compile(r"\bpixel\s*8\b|\bpixel\s*8a\b", re.I), ("Google", "Tensor G3")),

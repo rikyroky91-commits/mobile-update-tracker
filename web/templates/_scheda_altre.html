@@ -1,6 +1,6 @@
 {# Il resto della scheda, in secondo piano: vedi `_scheda_sintesi.html`. #}
 {% set riassunto = [scheda.ram, scheda.storage, scheda.batteria] | select | list %}
-{% if riassunto or scheda.voci or scheda.patch_fino_a %}
+{% if riassunto or scheda.voci or scheda.patch_fino_a or scheda.patch_scadute or scheda.android_fino_a %}
 <details class="tendina altre-specifiche">
   <summary>Altre specifiche{% if riassunto %} <span class="tendina-anteprima">{{ riassunto | join(" · ") }}</span>{% endif %}</summary>
   <dl class="specifiche">
@@ -14,7 +14,15 @@
     {% endif %}
     {% endfor %}
     {% if scheda.patch_fino_a %}
-    <div><dt>Patch di sicurezza</dt><dd>garantite fino al {{ scheda.patch_fino_a }}{% if scheda.patch_cadenza %} · cadenza {{ scheda.patch_cadenza }}{% endif %}</dd></div>
+    <div><dt>Patch di sicurezza</dt><dd>{% if scheda.patch_scadute %}finite il {{ scheda.patch_fino_a }}: fuori supporto{% else %}garantite fino al {{ scheda.patch_fino_a }}{% endif %}{% if scheda.patch_cadenza %} · cadenza {{ scheda.patch_cadenza }}{% endif %}</dd></div>
+    {% elif scheda.patch_scadute %}
+    <div><dt>Patch di sicurezza</dt><dd>fuori supporto</dd></div>
+    {% endif %}
+    {% if scheda.android_fino_a %}
+    <div><dt>Nuove versioni di Android</dt><dd>{{ "finite il" if scheda.android_scaduto else "fino al" }} {{ scheda.android_fino_a }}</dd></div>
+    {% endif %}
+    {% if scheda.supporto_fonte %}
+    <div><dt>Date di supporto</dt><dd>{{ scheda.supporto_fonte }}</dd></div>
     {% endif %}
   </dl>
   {% if scheda.nota_copertura %}<p class="nota lacuna">{{ scheda.nota_copertura }}</p>{% endif %}

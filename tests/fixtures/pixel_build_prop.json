@@ -1,0 +1,145 @@
+{
+ "generated": "2026-12-15T20:46:01Z",
+ "devices": {
+  "tokay": {
+   "model": "Pixel 9",
+   "soc": "Google Tensor G4",
+   "first_api_level": 34,
+   "channels": {
+    "release": {
+     "build": "CP4A.261205.008.B2",
+     "incremental": "16937301",
+     "security_patch": "2026-12-05",
+     "android": "17",
+     "source": "ci"
+    },
+    "beta": {
+     "build": "DP11.261109.008.A1",
+     "incremental": "17161117",
+     "security_patch": "2026-11-05",
+     "android": "17",
+     "source": "ci"
+    },
+    "canary": {
+     "build": "ZP11.261120.006",
+     "incremental": "17159518",
+     "security_patch": "2026-12-05",
+     "android": "17",
+     "source": "ci"
+    }
+   }
+  },
+  "oriole": {
+   "model": "Pixel 6",
+   "soc": "Google Tensor",
+   "first_api_level": 31,
+   "channels": {
+    "release": {
+     "build": "CP3A.261005.002.A2",
+     "incremental": "16701390",
+     "security_patch": "2026-10-05",
+     "android": "17",
+     "source": "ci"
+    },
+    "beta": {
+     "build": "CP31.260623.012",
+     "incremental": "16064790",
+     "security_patch": "2026-07-05",
+     "android": "17",
+     "source": "ci"
+    },
+    "canary": {
+     "build": "ZP11.260717.006",
+     "incremental": "16004061",
+     "security_patch": "2026-08-05",
+     "android": "17",
+     "source": "ci"
+    }
+   }
+  },
+  "stallion": {
+   "model": "Pixel 10a",
+   "soc": "Google Tensor G4",
+   "first_api_level": 35,
+   "channels": {
+    "release": {
+     "build": "CP4A.261205.008.B4",
+     "incremental": "16951543",
+     "security_patch": "2026-12-05",
+     "android": "17",
+     "source": "ci"
+    },
+    "beta": {
+     "build": "DP11.261109.008.A1",
+     "incremental": "17161117",
+     "security_patch": "2026-11-05",
+     "android": "17",
+     "source": "ci"
+    },
+    "canary": {
+     "build": "ZP11.261120.006",
+     "incremental": "17159518",
+     "security_patch": "2026-12-05",
+     "android": "17",
+     "source": "ci"
+    }
+   }
+  },
+  "cubs": {
+   "model": "Pixel 11",
+   "soc": "Google Tensor G6",
+   "first_api_level": 37,
+   "channels": {
+    "release": {
+     "build": "CP4A.261205.008.A2",
+     "incremental": "16938170",
+     "security_patch": "2026-12-05",
+     "android": "17",
+     "source": "ci"
+    },
+    "beta": {
+     "build": "DP11.261109.008.A1",
+     "incremental": "17161117",
+     "security_patch": "2026-11-05",
+     "android": "17",
+     "source": "ci"
+    },
+    "canary": {
+     "build": "ZP11.261120.006",
+     "incremental": "17159518",
+     "security_patch": "2026-12-05",
+     "android": "17",
+     "source": "ci"
+    }
+   }
+  },
+  "rango": {
+   "model": "Pixel 10 Pro Fold",
+   "soc": "Google Tensor G5",
+   "first_api_level": 36,
+   "channels": {
+    "release": {
+     "build": "CP4A.261205.008.B3",
+     "incremental": "16940461",
+     "security_patch": "2026-12-05",
+     "android": "17",
+     "source": "ci"
+    },
+    "beta": {
+     "build": "DP11.261109.008.A1",
+     "incremental": "17161117",
+     "security_patch": "2026-11-05",
+     "android": "17",
+     "source": "ci"
+    },
+    "canary": {
+     "build": "ZP11.261120.006",
+     "incremental": "17159518",
+     "security_patch": "2026-12-05",
+     "android": "17",
+     "source": "ci"
+    }
+   }
+  }
+ }
+}

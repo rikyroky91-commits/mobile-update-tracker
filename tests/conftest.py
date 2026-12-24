@@ -190,6 +190,14 @@ def _download_tac() -> bytes:
 
 
 if not CON_RETE:
+    # UN PROXY LOCALE È UNA PORTA APERTA SULLA RETE. Il blocco lascia passare
+    # il loopback, e con `HTTPS_PROXY=http://127.0.0.1:…` (container di lavoro,
+    # reti aziendali) ogni richiesta esce di lì: il 24/12/2026 venti tentativi
+    # sono arrivati davvero al proxy mentre il riepilogo ne contava uno.
+    for _nome in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        os.environ.pop(_nome, None)
+        os.environ.pop(_nome.lower(), None)
+    os.environ["NO_PROXY"] = os.environ["no_proxy"] = "*"
     _blocca_la_rete()
     _CODICI = _fixture_codici()
     _TAC = _tac_registrati()

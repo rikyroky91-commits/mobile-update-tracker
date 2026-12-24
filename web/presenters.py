@@ -20,6 +20,7 @@ Nulla in questo file tocca la rete o il database: prende quello che
 from __future__ import annotations
 
 import re
+from datetime import date
 
 from markupsafe import Markup, escape
 
@@ -412,7 +413,7 @@ def scheda_tecnica(nome: str, codice: str = "", brand: str = "",
     scheda «Dispositivi» non può più restare vuota davanti a una ricerca
     andata a buon fine.
     """
-    from core import aer_catalog, images
+    from core import aer_catalog, images, supporto
 
     # Si guarda la scheda curata LOCale senza scaricare il catalogo bulk.
     # Per un IMEI appena riconosciuto questo e' il percorso caldo: basta per
@@ -470,6 +471,15 @@ def scheda_tecnica(nome: str, codice: str = "", brand: str = "",
             ("Sistema di lancio", scheda.os_lancio),
         ]
 
+    # FINO A QUANDO SI AGGIORNA. Il catalogo aziendale Google (AER) copre i
+    # soli modelli certificati; `core/supporto.py` aggiunge la fine degli
+    # aggiornamenti Android e i telefoni che AER non ha. Se le due fonti
+    # hanno tutte e due la data delle patch vince AER, che è del produttore.
+    date_supporto = supporto.cerca(nome, titolo, scheda.nome if scheda else None)
+    patch_aer = (aer or {}).get("security_until")
+    patch_fino = patch_aer or (date_supporto or {}).get("patch_fino_a")
+    oggi = date.today().isoformat()
+
     return {
         "trovata": scheda is not None,
         "titolo": titolo,
@@ -493,8 +503,17 @@ def scheda_tecnica(nome: str, codice: str = "", brand: str = "",
         # essere più preciso del titolo della scheda.
         "rete": rete_mobile({"sezioni": sezioni}, titolo),
         "fonte": scheda.fonte if scheda else None,
-        "patch_fino_a": fmt_date(aer["security_until"]) if (aer or {}).get(
-            "security_until") else None,
+        "patch_fino_a": fmt_date(patch_fino) if patch_fino else None,
+        # Scaduto solo se una data LO DICE: senza data non si dichiara morto
+        # un telefono.
+        "patch_scadute": bool(
+            (patch_fino and str(patch_fino)[:10] < oggi)
+            or (not patch_fino and supporto.finito(date_supporto, "patch"))),
+        "android_fino_a": (fmt_date(date_supporto["android_fino_a"])
+                           if (date_supporto or {}).get("android_fino_a") else None),
+        "android_scaduto": supporto.finito(date_supporto, "android"),
+        "supporto_fonte": (supporto.FONTE if date_supporto and (
+            not patch_aer or date_supporto.get("android_fino_a")) else None),
         "patch_cadenza": (aer or {}).get("security_frequency"),
         # DETTO, NON TACIUTO. Una scheda vuota sembra un guasto; questa
         # frase dice che è un buco di copertura e quali marche non copre,

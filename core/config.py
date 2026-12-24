@@ -532,7 +532,10 @@ MAX_PLAUSIBLE_IOS = env_int("MAX_PLAUSIBLE_IOS", 30)
 #       senza alcuna versione.
 #  34 → Xiaomi esclude beta dal catalogo stabile e separa i mercati;
 #       ricostruire i dati evita di conservare beta etichettate correnti.
-DATA_LOGIC_VERSION = env_int("DATA_LOGIC_VERSION", 34)
+#  35 → build stabile dei Pixel (prima c'era solo la beta), data e patch
+#       ufficiali per i Samsung, dispositivi e build beta dei Pixel accoppiati
+#       per codename invece che per posizione.
+DATA_LOGIC_VERSION = env_int("DATA_LOGIC_VERSION", 35)
 
 
 # --- Tempo massimo di una ricerca interattiva ---------------------------

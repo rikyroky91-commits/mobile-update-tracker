@@ -34,7 +34,6 @@ il motivo per cui il salvataggio su Gist esiste già.
 """
 from __future__ import annotations
 
-import html as _html
 import json
 import os
 import re
@@ -50,7 +49,7 @@ from fastapi.staticfiles import StaticFiles
 
 from core import aer_catalog, aiquery, allegati, appledevices, cifratura, config as C
 from core import extract, imeicheck, mail, modelcodes, retest, scan, soc, sources, specs
-from core import storage, suggest, traduzioni, versus
+from core import storage, suggest, supporto, traduzioni, versus
 from core.util import (alleggerisci_se_serve, fmt_date, fmt_relative, libera_memoria, truncate,
                        memoria_dei_cataloghi, memoria_contenitore_mb, memoria_mb, memoria_picco_mb,
                        registra_da_svuotare, stato_alleggerimento)
@@ -236,6 +235,29 @@ def avvio() -> None:
         _scalda_i_cataloghi()
 
 
+ORE_FRA_RINFRESCHI = 24
+
+
+def _rinfresca_i_cataloghi() -> None:
+    """Fa valere le scadenze dei cataloghi anche a processo sempre acceso.
+
+    Le scadenze («TAC ogni due settimane», «codici ogni…») si controllavano
+    solo al CARICAMENTO, cioè una volta per processo. Su Render, che si
+    addormentava ogni quarto d'ora, bastava. Su Oracle il processo vive da un
+    deploy al successivo: fra il 15/11 e il 24/12/2026 non ce n'è stato nessuno,
+    e in tutto quel tempo niente avrebbe aggiornato gli indici in memoria.
+    """
+    for nome, passo in (("indice IMEI", imeicheck.rinfresca),
+                        ("codici modello", modelcodes.rinfresca),
+                        ("date di supporto", lambda: supporto.carica(forza=True))):
+        try:
+            passo()
+            STATO_AVVIO[f"catalogo «{nome}» rinfrescato"] = f"{datetime.now():%d/%m %H:%M}"
+        except Exception as errore:  # si riprova al giro dopo
+            STATO_AVVIO[f"catalogo «{nome}» rinfrescato"] = f"non riuscito: {errore}"
+    libera_memoria()
+
+
 def _tieni_calde_le_fonti() -> None:
     """Riscarica le fonti di ricerca man mano che scadono, per sempre.
 
@@ -250,7 +272,11 @@ def _tieni_calde_le_fonti() -> None:
     if not C.env_bool("PRERISCALDA_CONTINUO", False):
         return
     import time
+    ultimo_rinfresco = time.monotonic()
     while True:
+        if time.monotonic() - ultimo_rinfresco >= ORE_FRA_RINFRESCHI * 3600:
+            ultimo_rinfresco = time.monotonic()
+            _rinfresca_i_cataloghi()
         try:
             sources._scalda_fonti(list(sources._STRUCTURED_LOOKUPS_LIST))
             STATO_AVVIO["fonti tenute calde"] = f"ultimo giro {datetime.now():%H:%M}"
@@ -290,6 +316,7 @@ def _scalda_i_cataloghi() -> None:
             ("codici modello", lambda: modelcodes.resolve("SM-S921B")),
             ("processori", lambda: soc.per_modello("SM-S921B")),
             ("catalogo aziendale", aer_catalog.carica),
+            ("date di supporto", supporto.carica),
         )
         for nome, carica in passi:
             try:
@@ -2710,6 +2737,19 @@ def _esito_imei(imei: str, solo_locale: bool = False) -> dict:
         # nome che trova il telefono vale piu' di un codice che non trova
         # niente.
         modello = dettagli.get("model") or ""
+        # L'ANNO FA PARTE DEL NOME, per certi telefoni. Il database scrive
+        # «MOTOROLA MOTO G PLAY, 2024» o «APPLE IPHONE SE, 2022», senza
+        # codice: cercando «Moto G Play» si prendeva la scheda di un'altra
+        # annata, o nessuna. Si aggiunge solo se il catalogo ha DAVVERO un
+        # telefono con quel nome e quell'anno.
+        anno = dettagli.get("year")
+        if modello and anno and not codice and anno not in modello:
+            con_anno = f"{modello} ({anno})"
+            scheda_anno = specs.per_nome(con_anno, marca=marca)
+            if scheda_anno and anno in scheda_anno.nome:
+                modello = dettagli["model"] = con_anno
+                descrizione = descrizione.replace(f" ({anno})", "", 1)
+                descrizione = f"{con_anno}{descrizione[len(con_anno) - len(anno) - 3:]}"
         codice_utile = bool(codice) and bool(modelcodes.resolve(codice))
         modello_cercato = (codice if codice_utile else (modello or codice)) or ""
 
@@ -2803,6 +2843,10 @@ def _modello_con_marca(marca: str, modello: str, codice: str = "") -> str:
     # si mostra la forma internazionale (vedi `modelcodes.latinizza`).
     modello = modelcodes.latinizza(" ".join(str(modello or "").split()))
     marca = " ".join(str(marca or "").split())
+    # I database TAC urlano la marca («GOOGLE Pixel 11 Pro»).
+    marca = {"GOOGLE": "Google", "MOTOROLA": "Motorola", "ONEPLUS": "OnePlus",
+             "APPLE": "Apple", "XIAOMI": "Xiaomi", "HUAWEI": "Huawei",
+             "SAMSUNG": "Samsung", "VIVO": "vivo", "REALME": "realme"}.get(marca, marca)
     if not modello:
         return ""
 
@@ -2990,6 +3034,67 @@ def _con_rete(scheda: dict | None, nome: str, grezzo: str = "") -> dict | None:
     return rete
 
 
+# Produttori che il TAC e i cataloghi scrivono con nomi diversi. Il gruppo
+# di `extract` è troppo largo per questo confronto (mette Motorola con vivo,
+# realme con OnePlus); qui serve sapere se due nomi parlano dello stesso
+# produttore. Lenovo sta con Motorola perché molti TAC dei moto sono
+# registrati a nome Lenovo.
+_FAMIGLIA_DI_MARCA = {
+    "xiaomi": "xiaomi", "redmi": "xiaomi", "poco": "xiaomi",
+    "vivo": "vivo", "iqoo": "vivo",
+    "motorola": "motorola", "moto": "motorola", "lenovo": "motorola",
+    "huawei": "huawei", "honor": "honor",
+    "oppo": "oppo", "realme": "realme", "oneplus": "oneplus",
+}
+
+
+def _famiglie_di_marca(testo: str) -> set[str]:
+    parole = re.sub(r"[^a-z0-9 ]+", " ",
+                    (testo or "").lower().replace("one plus", "oneplus")).split()
+    return {_FAMIGLIA_DI_MARCA[p] for p in parole if p in _FAMIGLIA_DI_MARCA}
+
+
+def _risposta_di_unaltra_marca(risultato: dict, imei: dict) -> bool:
+    """Se la ricerca partita dal TAC ha trovato il telefono di un altro produttore.
+
+    Segnalato dall'utente il 27/10/2026 con l'IMEI 867232055130331: il
+    TAC dice «SECUMORE, SECUMORE G05», del nome resta «G05», la ricerca
+    per «G05» è debole e l'AI la traduce in «Motorola moto g05». La
+    pagina usciva ibrida: titolo «SECUMORE G05», codice XT2523-3,
+    processore e firmware del moto. Due telefoni in una scheda, e nessun
+    modo di accorgersene.
+
+    Non è un caso di quel TAC. Ogni riga TAC di una marca che l'app non
+    raggruppa, con un nome corto come «A15», «G50», «C32», dopo aver
+    perso la marca somiglia a un modello di un produttore grande: misurato
+    il 27/10/2026, 4.762 righe di 185 marche (ZTE A15, Nubia A56, HMD G21,
+    TCL, Alcatel…). Il blocco sta qui, nell'ancoraggio, e non solo
+    nell'AI, perché anche una ricerca diretta può rispondere con l'altro
+    telefono.
+
+    Risponde True solo quando la risposta nomina un produttore che il TAC
+    non nomina. Una risposta senza marca riconoscibile passa: «non so»
+    non è «è un altro».
+    """
+    if not (risultato or {}).get("trovato"):
+        return False
+    marca_tac = (imei or {}).get("marca") or ""
+    if not marca_tac:
+        return False
+    nome = risultato.get("nome") or ""
+    testo_tac = " ".join([marca_tac, imei.get("modello") or "", imei.get("codice") or ""])
+    famiglie = _famiglie_di_marca(nome)
+    famiglie_tac = _famiglie_di_marca(testo_tac)
+    if famiglie and famiglie_tac:
+        return not (famiglie & famiglie_tac)
+    codice = risultato.get("codice") or ""
+    gruppo = extract.detect_brand(nome) or (sources.brand_from_code(codice) if codice else None)
+    if not gruppo:
+        return False
+    gruppo_tac = extract.detect_brand(testo_tac) or sources.gruppo_di_marca(marca_tac)
+    return gruppo != gruppo_tac
+
+
 def _ancora_esito_imei(risultato: dict, imei: dict) -> dict:
     """Il TAC stabilisce l'identità; il firmware può solo arricchirla.
 
@@ -3000,6 +3105,13 @@ def _ancora_esito_imei(risultato: dict, imei: dict) -> dict:
     identita = imei.get("modello_cercato") or ""
     if not identita:
         return risultato
+
+    # UNA RISPOSTA SU UN ALTRO PRODUTTORE NON ARRICCHISCE NIENTE: si butta
+    # tutta: codice, firmware, notizie, interpretazione dell'AI. Resta il
+    # telefono del TAC, con il confronto fra le fonti e i link di verifica
+    # che la pagina mostra comunque. Vedi `_risposta_di_unaltra_marca`.
+    if _risposta_di_unaltra_marca(risultato, imei):
+        risultato = _esito_vuoto(identita)
 
     ancorato = dict(risultato)
     codice = imei.get("codice") or ancorato.get("codice", "")
@@ -4257,7 +4369,9 @@ def _cerca_davvero(query: str, senza_rete: bool = False) -> dict:
                 pezzi.append(f"uscito il {fmt_date(versione_certa['published'])}")
             else:
                 pezzi.append("data di rilascio non verificata")
-                mese = extract.mese_leggibile(versione_certa.get("build") or "")
+                leggi = (extract.mese_leggibile_pixel if marca == C.PIXEL
+                         else extract.mese_leggibile)
+                mese = leggi(versione_certa.get("build") or "")
                 if mese:
                     pezzi.append(f"Periodo dedotto dal codice build: {mese} (non è la data di rilascio)")
 
