@@ -2590,6 +2590,9 @@ def health(dettaglio: str = Query(default="")):
         # Le dieci chiamate per esteso, con l'ora: il riassunto qui sopra
         # dice quante sono andate male, questo dice quando.
         risposta["tac_esterno_storico"] = imeicheck.storico_servizio()
+        risposta["schede_versus"] = versus.ultima_prova()
+        risposta["preriscaldamento"] = {k: v for k, v in STATO_AVVIO.items()
+                                        if k.startswith("catalogo")}
         pesi = memoria_dei_cataloghi()
         risposta["cataloghi_mb"] = pesi
         # «SECONDO ME NON SONO TUTTI CATALOGHI», 04/09/2026. Aveva ragione,

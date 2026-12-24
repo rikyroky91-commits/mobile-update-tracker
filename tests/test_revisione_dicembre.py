@@ -391,8 +391,43 @@ class TestVersusOltreIlMirror(unittest.TestCase):
     def test_un_guasto_non_vale_una_settimana(self):
         from datetime import timedelta
         due_ore_fa = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
-        self.assertFalse(versus._scaduta({"quando": due_ore_fa, "riga": None}))
-        self.assertTrue(versus._scaduta({"quando": due_ore_fa, "riga": None, "guasto": True}))
+        assente = {"quando": due_ore_fa, "riga": None, "v": versus._VERSIONE_ASSENZA}
+        self.assertFalse(versus._scaduta(assente))
+        self.assertTrue(versus._scaduta({**assente, "guasto": True}))
+        self.assertTrue(versus._scaduta({"quando": due_ore_fa, "riga": None}))  # vecchia
+
+    def test_pagina_senza_data_prop(self):
+        """Etichette e valori visti nel browser sullo Z Flip 8."""
+        def tr(nome, valore_):
+            return f"<tr class='x'><td>{nome}</td><td>{valore_}</td><td>beats 50%</td></tr>"
+        pagina = ("<h1>Samsung Galaxy Z Flip 8</h1>"
+                  "<details open><summary><b>1. Design</b> <i>+23 vs avg</i> ▾</summary><table>"
+                  "<tr><th>Fact</th><th>Samsung Galaxy Z Flip 8</th><th>vs all</th></tr>"
+                  + tr("Weight", "180 g") + "</table></details>"
+                  "<details><summary>3. Performance +34 vs avg ▾</summary><table>"
+                  + tr("RAM", "12GB") + tr("Internal storage", "512GB")
+                  + tr("Chipset (SoC) name", "Exynos 2600") + "</table></details>"
+                  "<details><summary>6. Battery +20 vs avg ▾</summary><table>"
+                  + tr("Battery power", "4,300 mAh")
+                  + tr("Has wireless charging", "<svg aria-label='yes'></svg>Yes")
+                  + "</table></details>")
+        scheda = versus.costruisci_scheda("Samsung Galaxy Z Flip 8", pagina, C.SAMSUNG)
+        self.assertEqual((scheda["chipset"], scheda["ram_gb"], scheda["storage_gb"],
+                          scheda["batteria"], scheda["ricarica"], scheda["peso"]),
+                         ("Exynos 2600", [12], [512], "4,300 mAh", "ricarica wireless", "180 g"))
+        self.assertEqual(set(json.loads(scheda["sezioni_json"])),
+                         {"Design", "Performance", "Battery"})
+        self.assertIsNone(versus.costruisci_scheda("X", "<details><summary>1. A</summary>"
+                          "<table><tr><td>RAM</td><td>8GB</td></tr></table></details>", C.SAMSUNG))
+
+    def test_una_pagina_non_letta_si_riprova_presto(self):
+        with patch.object(versus, "risolvi", return_value={"name": "X 1", "name_url": "x-1"}), \
+             patch.object(versus, "_scarica", return_value=SimpleNamespace(text="<html>" * 20000)), \
+             patch.object(versus, "_leggi_cache", return_value=(cache := {})), \
+             patch.object(versus, "_scrivi_cache"):
+            self.assertIsNone(versus.scheda_grezza("Galaxy X1", marca="Samsung"))
+        self.assertTrue(next(iter(cache.values()))["guasto"])
+        self.assertIn("0 data-prop", versus.ultima_prova()["pagina"])
 
 
 class TestImeiSenzaCodice(unittest.TestCase):

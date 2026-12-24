@@ -109,6 +109,10 @@ _TTL_MANCANTE_ORE = 24 * 7
 # ricordava come assenza, e quel telefono restava senza scheda una settimana.
 _TTL_GUASTO_ORE = 1
 _esito_rete = threading.local()
+# L'ultima richiesta per intero: serve a distinguere «versus ci rifiuta» da
+# «versus ha cambiato pagina», due guasti che da fuori sembrano uguali («scheda
+# assente»). Si legge in `/health?dettaglio=1`.
+_ultima_prova: dict = {}
 _BLOB_CACHE = "versus_schede_json"
 
 # Una pagina prodotto vera pesa 450-480 kB. Sotto questa soglia è una
@@ -272,8 +276,11 @@ def _scarica(url: str, parametri: dict | None = None):
                                 headers={"User-Agent": C.USER_AGENT})
     except Exception:
         _esito_rete.guasto = True
+        _ultima_prova["rete"] = f"{url}: nessuna risposta"
         return None
     stato = getattr(risposta, "status_code", 0)
+    _ultima_prova["rete"] = (f"{url}: HTTP {stato}, "
+                             f"{len(getattr(risposta, 'text', '') or '')} caratteri")
     if stato != 200:
         if stato in (403, 429) or stato >= 500:
             _esito_rete.guasto = True
@@ -427,6 +434,58 @@ def valore(cella: str) -> str:
     return ""
 
 
+# LE ETICHETTE, per quando `data-prop` non c'è. La pagina guardata nel browser
+# il 24/12/2026 ha un'impaginazione nuova (una terza colonna «vs all
+# smartphones», sì e no scritti a parole) ma le stesse etichette inglesi. Il
+# codice sorgente di quella pagina non si è potuto leggere: se le chiavi sono
+# rimaste vince la lettura di prima, altrimenti si passa di qui.
+_PROP_DA_ETICHETTA = {
+    "weight": "weight", "thickness": "thickness", "width": "width", "height": "height",
+    "display type": "mobile_display_tech", "screen size": "screen_size",
+    "resolution": "resolution", "refresh rate": "refresh_rate",
+    "internal storage": "internal_storage", "ram": "ram",
+    "chipset (soc) name": "chipset_name", "gpu name": "gpu_name",
+    "cpu speed": "total_clock_speed", "cpu threads": "cpu_threads",
+    "megapixels (main camera)": "megapixels",
+    "megapixels (front camera)": "front_camera_megapixel",
+    "optical zoom": "optical_zoom", "android version": "android_version",
+    "battery power": "battery_power", "charging speed": "charging_speed",
+    "has wireless charging": "cable_less", "release date": "release_date",
+}
+_RE_BLOCCO = re.compile(r"<details\b[^>]*>(.*?)</details>", re.S | re.I)
+_RE_SOMMARIO = re.compile(r"<summary\b[^>]*>(.*?)</summary>", re.S | re.I)
+_RE_RIGA_TABELLA = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.S | re.I)
+_RE_CELLA = re.compile(r"<td\b[^>]*>(.*?)</td>", re.S | re.I)
+_RE_ANCORA = re.compile(r'<span[^>]*class="aid"[^>]*>.*?</span>', re.S | re.I)
+_RE_TITOLO_SEZIONE = re.compile(r"^\s*\d+\.\s*([^+\-−▾\d]+)")
+
+
+def _leggi_per_etichetta(pagina: str) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """Come `leggi_pagina`, ma senza contare su classi e attributi."""
+    proprieta: dict[str, str] = {}
+    sezioni: dict[str, dict[str, str]] = {}
+    for corpo in _RE_BLOCCO.findall(pagina or ""):
+        sommario = _RE_SOMMARIO.search(corpo)
+        titolo = _RE_TITOLO_SEZIONE.match(testo(sommario.group(1)) if sommario else "")
+        campi: dict[str, str] = {}
+        for riga in _RE_RIGA_TABELLA.findall(corpo):
+            celle = _RE_CELLA.findall(riga)
+            if len(celle) < 2:
+                continue
+            etichetta = testo(_RE_ANCORA.sub("", celle[0]))
+            letto = {"yes": "sì", "no": "no"}.get(testo(celle[1]).lower()) or valore(celle[1])
+            if not etichetta or not letto:
+                continue
+            campi[etichetta] = letto
+            prop = _PROP_DA_ETICHETTA.get(etichetta.lower())
+            if prop:
+                proprieta.setdefault(prop, letto)
+        if titolo and campi:
+            sezioni[titolo.group(1).strip()] = campi
+    # Una riga sola che combacia per caso non è una scheda.
+    return (proprieta, sezioni) if len(proprieta) >= 4 else ({}, {})
+
+
 def leggi_pagina(pagina: str) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
     """La pagina di un prodotto → (valori per `data-prop`, sezioni).
 
@@ -448,7 +507,7 @@ def leggi_pagina(pagina: str) -> tuple[dict[str, str], dict[str, dict[str, str]]
             campi[testo(etichetta)] = letto
         if titolo and campi:
             sezioni[titolo] = campi
-    return proprieta, sezioni
+    return (proprieta, sezioni) if proprieta else _leggi_per_etichetta(pagina)
 
 
 _RE_NUMERO = re.compile(r"(\d+(?:\.\d+)?)")
@@ -580,7 +639,19 @@ def _adesso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# Le assenze ricordate prima del 24/12/2026 mescolavano «versus non ce l'ha» e
+# «non ho saputo leggere»: senza questo segno si ignorano.
+_VERSIONE_ASSENZA = 2
+
+
+def ultima_prova() -> dict:
+    """Com'è andata l'ultima richiesta a versus, per la diagnosi."""
+    return dict(_ultima_prova)
+
+
 def _scaduta(voce: dict) -> bool:
+    if not voce.get("riga") and voce.get("v") != _VERSIONE_ASSENZA:
+        return True
     try:
         eta = (datetime.now(timezone.utc)
                - datetime.fromisoformat(voce.get("quando") or "")).total_seconds() / 3600
@@ -673,6 +744,9 @@ def scheda_grezza(nome: str, marca_tracker: str = "",
             return voce.get("riga")
 
     _esito_rete.guasto = False
+    illeggibile = False
+    _ultima_prova.clear()
+    _ultima_prova.update(quando=_adesso()[:19], chiesto=nome)
     try:
         scelto = risolvi(nome, marca)
         riga = None
@@ -680,6 +754,11 @@ def scheda_grezza(nome: str, marca_tracker: str = "",
             slug = (scelto.get("name_url") or "").strip("/")
             risposta = _scarica(SCHEDA_URL.format(slug=slug)) if slug else None
             pagina = getattr(risposta, "text", "") if risposta is not None else ""
+            _ultima_prova["pagina"] = (
+                f"{slug}: {len(pagina)} caratteri, {pagina.count('<tr')} righe di "
+                f"tabella, {pagina.count('data-prop=')} data-prop, "
+                f"{pagina.count('<details')} capitoli")
+            illeggibile = bool(slug)
             if len(pagina) >= _DIMENSIONE_MINIMA:
                 immagine = scelto.get("image") or ""
                 riga = costruisci_scheda(
@@ -694,8 +773,12 @@ def scheda_grezza(nome: str, marca_tracker: str = "",
     with _lock:
         cache = _leggi_cache()
         cache[chiave_cache] = {"quando": _adesso(), "riga": riga}
-        if riga is None and getattr(_esito_rete, "guasto", False):
-            cache[chiave_cache]["guasto"] = True
+        if riga is None:
+            cache[chiave_cache]["v"] = _VERSIONE_ASSENZA
+            # La pagina giusta c'era e non si è letta: è un guasto nostro, non
+            # un telefono che manca, e si riprova presto.
+            if getattr(_esito_rete, "guasto", False) or illeggibile:
+                cache[chiave_cache]["guasto"] = True
         _scrivi_cache()
         trovate = sum(1 for v in cache.values() if v.get("riga"))
         _status = f"{trovate} schede su {len(cache)} modelli chiesti"
